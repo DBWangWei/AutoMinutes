@@ -1,0 +1,88 @@
+package com.autominutes
+
+import android.content.Context
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[28],manifest=Config.NONE)
+class RepositoryTest {
+    private lateinit var context: Context
+    private lateinit var repo: Repository
+    @Before fun setup() {
+        context=RuntimeEnvironment.getApplication()
+        context.filesDir.resolve("entries").deleteRecursively()
+        repo=Repository(context)
+    }
+    private fun recording(): Entry {
+        val e=Entry(status="review",durationMs=1000)
+        val file=repo.directory(e.id).resolve("part-0.m4a").apply { writeBytes(byteArrayOf(1,2,3)) }
+        return e.copy(parts=listOf(AudioPart(0,file.name,file.length(),Repository.hash(file))))
+    }
+    @Test fun finalCheckboxSelectionSurvivesRepositoryRecreation() {
+        val draft=recording();repo.put(draft)
+        repo.saveDraft(draft.id,"A person joined",true)
+        val saved=Repository(context).get(draft.id)!!
+        assertEquals("meeting",saved.kind);assertEquals("waiting_upload",saved.status)
+        assertEquals(draft.parts,saved.parts);assertTrue(repo.file(saved,saved.parts.single()).exists())
+    }
+    @Test fun phoneRemovalRequiresVerifiedMacAndRetainsTranscripts() {
+        val draft=recording()
+        val revision=Revision(newId(),"raw",now(),null,null,"model",listOf(Utterance("u",0,1000,null,"中文 English")))
+        val e=draft.copy(status="ready",revisions=listOf(revision),currentRawId=revision.id)
+        repo.put(e)
+        assertThrows(IllegalArgumentException::class.java) { repo.removePhoneAudio(e.id) }
+        assertTrue(repo.file(e,e.parts.single()).exists())
+        repo.put(e.copy(audioVerified=true,registered=true));repo.removePhoneAudio(e.id)
+        val stored=Repository(context).get(e.id)!!
+        assertTrue(stored.localAudioRemoved);assertFalse(repo.file(stored,stored.parts.single()).exists())
+        assertEquals("中文 English",stored.raw!!.utterances.single().text)
+    }
+    @Test fun rawEditKeepsOriginalAndQueuesValidPersistentApiPayload() {
+        val raw=Revision(newId(),"raw",now(),null,null,"model",listOf(Utterance("u",0,1000,null,"tomorrow")))
+        val clean=raw.copy(id=newId(),kind="cleaned",sourceRawId=raw.id)
+        val e=recording().copy(status="ready",revisions=listOf(raw,clean),currentRawId=raw.id,currentCleanedId=clean.id)
+        repo.put(e);repo.edit(e.id,raw,listOf(raw.utterances.single().copy(text="this Friday")))
+        val saved=Repository(context).get(e.id)!!
+        assertTrue(saved.needsUpdate);assertEquals("tomorrow",saved.revisions.first { it.id==raw.id }.utterances.single().text)
+        assertEquals("this Friday",saved.raw!!.utterances.single().text)
+        val body=JSONObject(saved.pending.single().body)
+        assertEquals(raw.id,body.getString("baseRevisionId"));assertFalse(body.has("createdAt"));assertFalse(body.has("parentId"))
+        assertEquals(saved.raw!!.id,body.getString("id"))
+    }
+    @Test fun costlyJobRequestIdIsStableAcrossRestart() {
+        val e=recording();repo.put(e)
+        repo.command(e.id,"reprocess",JSONObject())
+        val before=JSONObject(repo.get(e.id)!!.pending.single().body).getString("requestId")
+        val after=JSONObject(Repository(context).get(e.id)!!.pending.single().body).getString("requestId")
+        assertEquals(before,after)
+    }
+    @Test fun historicalSnapshotMustBeRestoredBeforeEditing() {
+        val old=Revision(newId(),"raw",now(),null,null,"model",listOf(Utterance("old",0,1000,null,"old")))
+        val latest=old.copy(id=newId(),utterances=listOf(Utterance("new",0,1000,null,"new")))
+        val e=recording().copy(status="ready",revisions=listOf(old,latest),currentRawId=latest.id)
+        repo.put(e)
+        assertThrows(IllegalArgumentException::class.java) { repo.edit(e.id,old,old.utterances) }
+        assertTrue(repo.get(e.id)!!.pending.isEmpty())
+        repo.edit(e.id,old,old.utterances,"restore")
+        val restored=repo.get(e.id)!!
+        assertEquals("restore",JSONObject(restored.pending.single().body).getString("origin"))
+        assertEquals(old.utterances,restored.raw!!.utterances)
+        repo.edit(e.id,restored.raw!!,old.utterances.map { it.copy(text="corrected") })
+        assertEquals(2,repo.get(e.id)!!.pending.size)
+    }
+    @Test fun restoringOldCleanupMarksItStaleAgainstCurrentRaw() {
+        val old=Revision(newId(),"raw",now(),null,null,"model",listOf(Utterance("u",0,1000,null,"old")))
+        val latest=old.copy(id=newId())
+        val clean=old.copy(id=newId(),kind="cleaned",sourceRawId=old.id)
+        val e=recording().copy(status="ready",revisions=listOf(old,latest,clean),currentRawId=latest.id,needsUpdate=false)
+        repo.put(e);repo.edit(e.id,clean,clean.utterances,"restore")
+        assertTrue(repo.get(e.id)!!.needsUpdate)
+    }
+}

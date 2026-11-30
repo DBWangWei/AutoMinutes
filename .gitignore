@@ -61,3 +61,14 @@ coverage/
 htmlcov/
 .coverage
 .coverage.*
+
+# Android and local service data
+**/build/
+**/.gradle/
+local.properties
+*.jks
+*.keystore
+server/.runtime/
+*.sqlite3
+*.sqlite3-*
+*.pem
