@@ -24,8 +24,11 @@ recording. Transcription, speaker separation and interpretation belong downstrea
   part offsets, hashes and feedback citations. Agent feedback is producer-supplied;
   the service does not invent summaries or student confusion.
 
-**Still in development:** automatic analysis-provider runner, full offline/recovery
-and import/playback device validation, discussion selection on the phone, and
+A [reference Agent consumer](docs/agent-consumer.md) supports local transcription
+and an explicitly configured analysis endpoint. No real analysis provider is
+configured in this workspace.
+
+**Still in development:** full playback/device validation, discussion selection on the phone, and
 verification on a real public host. Existing local Whisper/Ollama processing
 APIs remain available for legacy entries; they are not automatically run on the
 new space captures. Doubao ASR credentials are not required for audio delivery.
