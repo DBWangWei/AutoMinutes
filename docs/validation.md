@@ -131,3 +131,17 @@ Emulator tests on the receiving-space flow (isolated service/data):
   SHA-256. This is a transport/playback fixture, not ASR accuracy evidence.
 - Original export opened Android's share chooser (no recipient selected). The
   exported MP3 hash exactly matched the original source.
+
+## Discussion and feedback browser walkthrough
+
+Chrome verified creation/selection of a named discussion and generation of its
+invitation. An isolated test member uploaded an actual three-second MP3 tone,
+then explicitly labelled fixture feedback was published through the API. The
+receiver view displayed the correct discussion, receipt, summary, question,
+producer label and evidence link. Clicking the evidence link emitted a browser
+`playing` event with duration=3 and readyState=4. This verifies presentation and
+playback, not real model interpretation.
+
+SSH push succeeded to limafang/AutoMinutes branch `codex/audio-intake`; the remote
+head was checked against local HEAD. HTTPS CLI and connector write paths remain
+unavailable, but the existing SSH key provides the authorized push path.
