@@ -116,3 +116,18 @@ No physical-phone capture, Android UI/browser rehearsal, real Whisper/diarizatio
   was not running (`docker.sock` missing). No public deployment was performed.
 - After heartbeat updates, Android assemble/unit tests/lint pass; Python suite
   remains 49 passing tests. Live capture sends periodic status even while paused.
+
+## Live recovery and original-file round trip
+
+Emulator tests on the receiving-space flow (isolated service/data):
+- While the receiver was stopped, capture continued with the screen locked;
+  finalized audio remained local and receivedParts stayed empty.
+- After the same receiver data directory was restarted, WorkManager delivered
+  both segments without a manual retry. Final receipt was `received`; both
+  segment lengths and SHA-256 hashes matched, and FFmpeg decoded both fully.
+  Recovery followed WorkManager backoff rather than immediate reconnection.
+- System file picker imported a three-second MP3 tone fixture. It stayed
+  `local_only`, uploadRequested=false, preserved its .mp3 extension and original
+  SHA-256. This is a transport/playback fixture, not ASR accuracy evidence.
+- Original export opened Android's share chooser (no recipient selected). The
+  exported MP3 hash exactly matched the original source.

@@ -11,19 +11,18 @@ A receiving space is a persistent destination; discussions and groups are option
 - [x] Delivery acknowledgement independent of inference; authenticated original
   part retrieval. Contract tests verify idempotency, missing audio and auth.
 - [ ] Receiving-space invitation, optional discussion/group link and QR; remembered human-readable target.
-- [ ] Scoped student credentials and ownership, separate teacher/Agent access.
-  Space membership and receiver ownership implemented/tested; scoped audio
-  endpoints and Agent role remain outstanding.
-- [ ] Explicit live capture: bounded finalized chunks, resumable
+- [x] Scoped member credentials, receiver ownership and separate scoped Agent access.
+- [x] Explicit live capture: bounded finalized chunks, resumable
   upload, heartbeats, reconnect catch-up, final completeness acknowledgement.
 - [ ] Receiver view: discussion history and optional group capture/upload progress and freshness, audio
   access, evidence-linked downstream Agent feedback (no fabricated insights).
-- [ ] Remove phone speaker/memo/meeting choice and transcript editing workflows.
+- [x] Remove phone speaker/memo/meeting choice and transcript editing workflows.
 - [ ] Redesign native UI using inspected design references; simplify capture,
   library, upload status and classroom joining.
-- [ ] Import existing audio without mislabeling original format; original export.
+- [x] Import existing audio without mislabeling original format; original export.
+  System-picker MP3 import/export hash round trip verified in emulator.
 - [ ] Playback controls, rename and clearly scoped deletion.
-- [ ] Trusted public HTTPS invitation path plus local pinned-TLS fallback;
+- [x] Trusted public HTTPS invitation path plus local pinned-TLS fallback;
   document deploy configuration and actual deployment limitations.
 - [ ] Emulator walkthrough and screenshots; server isolation/recovery tests.
 - [ ] Commit and push verified implementation to limafang/AutoMinutes.
