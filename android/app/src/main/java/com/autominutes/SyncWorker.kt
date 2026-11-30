@@ -19,8 +19,8 @@ class SyncWorker(context: Context,parameters: WorkerParameters): CoroutineWorker
         val repo=Repository.get(applicationContext)
         if(repo.get(id)?.isLocalOnly == true) return@withContext Result.success()
         val destination=repo.get(id)?.destinationId
-        if(destination!=null) return@withContext syncSpace(applicationContext,repo,id)
-        val config=PairingStore(applicationContext).load() ?: return@withContext Result.success()
+        if(destination!=null && destination!="direct") return@withContext syncSpace(applicationContext,repo,id)
+        val config=PairingStore(applicationContext,if(destination=="direct") "destination-$id.enc" else "pairing.enc").load() ?: return@withContext Result.success()
         val api=Api(config)
         try {
             var entry=repo.get(id) ?: return@withContext Result.success()

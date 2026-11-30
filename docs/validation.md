@@ -145,3 +145,17 @@ playback, not real model interpretation.
 SSH push succeeded to limafang/AutoMinutes branch `codex/audio-intake`; the remote
 head was checked against local HEAD. HTTPS CLI and connector write paths remain
 unavailable, but the existing SSH key provides the authorized push path.
+
+## Local playback and deletion walkthrough
+
+A 20-second synthetic MP3 fixture was seeded only into the test emulator to make
+playback timing observable. UI playback reached one second, paused, and retained
+that position across another snapshot. Seeking to the middle and pausing yielded
+12/20 seconds. The separately imported three-second fixture was renamed through
+the UI and persisted as `renamed-fixture`. Local deletion was then tested on an
+uploaded outage-recovery recording: the phone entry directory disappeared while
+the server retained `received` status and both original SHA-256 hashes.
+
+Direct legacy uploads now also snapshot encrypted destination credentials before
+queueing, matching receiving-space behavior. Android build, tests and lint pass
+after this change; existing pre-snapshot legacy records retain compatibility.

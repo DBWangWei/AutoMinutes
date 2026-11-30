@@ -16,7 +16,9 @@ fun requestDelivery(context: Context,repo: Repository,id: String) {
         repo.update(id) { it.copy(destinationId=target.spaceId,destinationName=target.spaceTitle) }
     } else {
         require(entry.parts.all { it.fileName.endsWith(".m4a") }) { "导入的音频请通过接收空间上传。" }
-        require(PairingStore(context).load()!=null) { "请先连接接收空间或服务器。" }
+        val direct=PairingStore(context).load() ?: error("请先连接接收空间或服务器。")
+        PairingStore(context,"destination-$id.enc").save(direct)
+        repo.update(id) { it.copy(destinationId="direct",destinationName=direct.host) }
     }
     repo.requestUpload(id)
 }
