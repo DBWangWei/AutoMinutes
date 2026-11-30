@@ -81,9 +81,23 @@ def current(entry, kind):
     return next(r for r in entry["revisions"] if r["id"] == revision_id)
 
 
-def test_auth_pairing_is_one_time_and_invalid_paths_are_rejected(env):
+def test_auth_pairing_is_reusable_and_invalid_paths_are_rejected(env):
     app, client, _ = env
-    assert client.post("/v1/pair", json={"code": "test-pair-code", "deviceName": "other"}).status_code == 401
+    tokens = {client.headers["Authorization"].removeprefix("Bearer ")}
+    for name in ("other phone", "other phone", "third phone"):
+        response = client.post("/v1/pair", json={"code": "test-pair-code", "deviceName": name})
+        assert response.status_code == 200
+        token = response.json()["deviceToken"]
+        assert token not in tokens
+        tokens.add(token)
+    for token in tokens:
+        assert client.get("/v1/entries", headers={"Authorization": "Bearer " + token}).status_code == 200
+    app.state.service.issue_pairing("replacement")
+    assert client.post("/v1/pair", json={"code": "test-pair-code", "deviceName": "phone"}).status_code == 401
+    assert client.post("/v1/pair", json={"code": "replacement", "deviceName": "phone"}).status_code == 200
+    # Rotating the invitation must not invalidate existing device credentials.
+    for token in tokens:
+        assert client.get("/v1/entries", headers={"Authorization": "Bearer " + token}).status_code == 200
     assert client.get("/v1/entries", headers={"Authorization": "Bearer wrong"}).status_code == 401
     assert client.get("/v1/entries/not-a-uuid").status_code == 422
     assert "deviceToken" not in client.get("/v1/capabilities").text
@@ -326,7 +340,10 @@ def test_committed_model_revision_and_resume_pointer_are_atomic(env, tmp_path):
 
 def test_expired_pairing_code_cannot_be_used(env):
     app, client, _ = env
-    code = app.state.service.issue_pairing("expired", lifetime=-1)
+    code = app.state.service.issue_pairing("expiring", lifetime=600)
+    assert client.post("/v1/pair", json={"code": code, "deviceName": "first phone"}).status_code == 200
+    with app.state.service.db:
+        app.state.service.db.execute("UPDATE pairing SET expires=0")
     assert client.post("/v1/pair", json={"code": code, "deviceName": "phone"}).status_code == 401
 
 
@@ -521,3 +538,33 @@ def test_disk_delete_failure_retains_tombstone_and_retries_audio_removal(env, mo
     assert not directory.exists()
     assert client.delete(root).status_code == 200
     assert len(attempts) == 3
+
+
+def test_delivery_is_independent_of_inference(env):
+    app, client, providers = env
+    metadata, audio = register(client)
+    root = f"/v1/entries/{metadata['id']}"
+    assert client.post(root + "/complete").status_code == 409
+    assert client.get(root + "/parts/0/audio").status_code == 409
+    assert client.put(root + "/parts/0", content=audio).status_code == 200
+    first = client.post(root + "/complete").json()
+    assert first["status"] == "received"
+    assert first["audioVerified"] is True
+    assert client.post(root + "/complete").json()["receivedAt"] == first["receivedAt"]
+    assert client.get(root + "/parts/0/audio").content == audio
+    assert client.get(root + "/parts/1/audio").status_code == 404
+    assert app.state.service.db.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
+    assert providers.calls == []
+    # Downstream processing remains an explicit, independent action.
+    assert client.post(root + "/process").json()["status"] == "queued"
+    assert client.post(root + "/complete").json()["status"] == "queued"
+
+
+def test_original_audio_requires_authentication(env):
+    _, client, _ = env
+    metadata, audio = register(client)
+    root = f"/v1/entries/{metadata['id']}"
+    client.put(root + "/parts/0", content=audio)
+    client.headers.pop("Authorization")
+    assert client.get(root + "/parts/0/audio").status_code == 401
+    assert client.post(root + "/complete").status_code == 401

@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data-dir", type=Path, default=Path(os.environ.get("AUTOMINUTES_DATA_DIR", "~/.local/share/AutoMinutes")).expanduser())
     parser.add_argument("--no-qr", action="store_true")
+    parser.add_argument("--receive-only", action="store_true", help="Receive and verify audio; leave processing jobs queued")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
@@ -27,13 +28,17 @@ def main():
     except BlockingIOError:
         os.close(lock_descriptor)
         parser.exit(1, "AutoMinutes is already running with this data directory.\n")
-    app = create_app(args.data_dir)
+    app = create_app(args.data_dir, start_worker=not args.receive_only)
     cert, key, fingerprint = certificate(app.state.service.directory / "tls")
     host = args.advertise_host or lan_host()
+    app.state.connection = {"origin": f"https://{host}:{args.port}", "fingerprint": fingerprint}
     uri = pairing_uri(host, args.port, fingerprint, app.state.pairing_code)
     print("\nAutoMinutes: start the Android app and paste this pairing link, or open it using your phone's QR camera.")
-    print("Pairing link is single-use and expires in 10 minutes. Restart this command for a new link.")
+    print("Pairing link can be used by multiple phones, repeatedly, for 10 minutes. Restart this command to replace it.")
     print(uri, flush=True)
+    receiver = app.state.service.receiver_token()
+    dashboard_origin = os.environ.get("AUTOMINUTES_PUBLIC_URL", app.state.connection["origin"]).rstrip("/")
+    print(f"Receiver dashboard (keep private): {dashboard_origin}/#receiver={receiver}", flush=True)
     if not args.no_qr:
         try:
             import qrcode
@@ -44,6 +49,8 @@ def main():
         except (ImportError, UnicodeError):
             print("Use the printed pairing link.")
     print(f"\nData directory: {app.state.service.directory}")
+    if args.receive_only:
+        print("Receive-only mode: audio is verified and retained; processing stays queued until restarted without --receive-only.")
     print("Models and source audio stay on this Mac by default. Keep the Mac awake for processing.", flush=True)
     try:
         uvicorn.run(app, host=args.host, port=args.port, ssl_certfile=str(cert), ssl_keyfile=str(key),

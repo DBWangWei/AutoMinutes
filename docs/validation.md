@@ -1,5 +1,34 @@
 # AutoMinutes 0.1.0 validation
 
+## Follow-up: 2026-11-30
+
+Rebuilt with JDK 17, SDK 35 and Gradle 8.9. Assemble, all 17 JVM tests and
+lint passed (0 errors, the same 6 warnings). The following checks used an
+Android 15 ARM64 emulator with host audio disabled, ADB UI interaction, and a
+separate HTTPS test service with real media/storage but explicitly fake AI:
+
+- Runtime permissions, pause/resume, background/screen-off recording, save,
+  force-stop and app restart retained a 75-second AAC recording and its hash.
+- Real paired HTTPS upload and receipt verification matched the source file.
+- A second recording crossed a segment boundary; force-stop and restart
+  recovered two playable segments totaling 140.544 seconds and retained the
+  meeting designation. This does not guarantee recovery of every unfinished
+  segment on every device.
+- Saving while the Mac service was stopped retained the audio; restoring the
+  service caused automatic upload of both segments with one processing job.
+- Found and fixed a LAN-only scheduling defect: WorkManager's `CONNECTED`
+  constraint requires validated internet on API 26+, even when the paired Mac
+  is reachable. Sync now attempts the pinned endpoint and retries failures.
+  Existing jobs from an older APK need **Check Mac** once to replace their old
+  constraints. Status polling still uses linear backoff and may lag the server.
+
+These checks do not establish acoustic quality, real diarization/cleanup,
+physical-phone behavior, two-hour endurance, battery use or call/Bluetooth
+interruption handling. The earlier results and remaining acceptance work below
+are retained as the historical 2026-11-04 baseline; its APK hash is not the new
+build's hash. The new debug APK SHA-256 is
+`8fcfb8bb7993f4c8bb0041153b895238cf016701b7cdba81ef76df01dbbeb037`.
+
 Checked on 2026-11-04. This is a development build for device and model acceptance testing.
 
 ## Collected evidence
@@ -66,3 +95,15 @@ Use the intended Android phone and Mac, with the [local model setup](../server/R
 7. Verify Remove phone copy only after Mac verification, audio retrieval when reachable, and Delete everywhere with the Mac offline and after reconnecting. Failed physical deletion must remain retryable.
 
 No physical-phone capture, Android UI/browser rehearsal, real Whisper/diarization/LLM inference, Mac model memory/performance, or mixed-language meeting-quality validation was performed. No model weights were silently downloaded. Browser automation was not used. These gates remain open; automated checks are not release acceptance.
+
+## Receiving dashboard and stable identity
+
+- Python contract suite: 49 tests passed after adding stable receiver identity.
+- Identity test recreates the service against the same data directory, verifies
+  the receiver token remains unchanged and prior spaces remain accessible.
+- Chrome browser verification against an isolated localhost preview: login,
+  creation of an ungrouped lab space, invitation URL/QR rendering and empty-state
+  display passed. Screenshot inspected for desktop layout. Preview invitation
+  fingerprint is explicitly synthetic and is not a working device invitation.
+- The primary in-app browser timed out twice; existing Chrome DevTools was used
+  instead. No user production receiver data was modified.

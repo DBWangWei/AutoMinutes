@@ -2,10 +2,8 @@ package com.autominutes
 
 import android.content.Context
 import androidx.work.BackoffPolicy
-import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -19,11 +17,14 @@ class SyncWorker(context: Context,parameters: WorkerParameters): CoroutineWorker
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val id=inputData.getString("entryId") ?: return@withContext Result.failure()
         val repo=Repository.get(applicationContext)
+        if(repo.get(id)?.isLocalOnly == true) return@withContext Result.success()
+        val destination=repo.get(id)?.destinationId
+        if(destination!=null) return@withContext syncSpace(applicationContext,repo,id)
         val config=PairingStore(applicationContext).load() ?: return@withContext Result.success()
         val api=Api(config)
         try {
             var entry=repo.get(id) ?: return@withContext Result.success()
-            if(entry.isDraft) return@withContext Result.success()
+            if(entry.isDraft || entry.isLocalOnly) return@withContext Result.success()
             if(entry.deletePending) {
                 try { api.request("DELETE","/v1/entries/$id") } catch(e: ApiException) { if(e.code !in setOf(404,410)) throw e }
                 repo.remove(id); return@withContext Result.success()
@@ -43,11 +44,11 @@ class SyncWorker(context: Context,parameters: WorkerParameters): CoroutineWorker
                     check(file.exists() && file.length()==part.sizeBytes && Repository.hash(file)==part.sha256) { "Audio part ${part.index+1} is missing or changed on the phone." }
                     api.upload(id,part,file)
                 }
-                val response=api.request("POST","/v1/entries/$id/process")
+                val response=api.request("POST","/v1/entries/$id/complete")
                 serverState=response
                 repo.update(id) { it.withServer(response) }
             } else if(entry.status=="waiting_upload") {
-                val response=api.request("POST","/v1/entries/$id/process")
+                val response=api.request("POST","/v1/entries/$id/complete")
                 serverState=response
                 repo.update(id) { it.withServer(response) }
             }
@@ -96,10 +97,13 @@ class SyncWorker(context: Context,parameters: WorkerParameters): CoroutineWorker
     }
     companion object {
         fun enqueue(context: Context,id: String,replace: Boolean=false) {
+            if(Repository.get(context).get(id)?.isLocalOnly == true) return
             val work=OneTimeWorkRequestBuilder<SyncWorker>().setInputData(workDataOf("entryId" to id))
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                // WorkManager CONNECTED requires validated internet on API 26+.
+                // A paired Mac only needs LAN reachability (including Wi-Fi without
+                // internet). Try the pinned endpoint and retry connection failures.
                 .setBackoffCriteria(BackoffPolicy.LINEAR,30,TimeUnit.SECONDS).build()
-            WorkManager.getInstance(context).enqueueUniqueWork("sync-$id",if(replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,work)
+            WorkManager.getInstance(context).enqueueUniqueWork("sync-$id",if(replace) ExistingWorkPolicy.REPLACE else if(Repository.get(context).get(id)?.liveUpload==true) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,work)
         }
     }
 }

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 task_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-task_tools=/tmp/autominutes-toolchain
+task_tools=${AUTOMINUTES_TOOLCHAIN:-/tmp/autominutes-toolchain}
 # Use already provisioned temporary tools in this workspace session when available.
 if [ -z "${JAVA_HOME:-}" ] && [ -d "$task_tools/java/amazon-corretto-17.jdk/Contents/Home" ]; then
   export JAVA_HOME="$task_tools/java/amazon-corretto-17.jdk/Contents/Home"

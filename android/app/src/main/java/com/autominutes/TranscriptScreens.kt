@@ -53,12 +53,12 @@ import java.io.File
                     DropdownMenuItem(text={ Text("History") },onClick={ history=true;more=false })
                     if(entry.kind=="meeting") DropdownMenuItem(text={ Text("Manage speakers") },onClick={ speakers=true;more=false })
                     if(entry.raw!=null) DropdownMenuItem(text={ Text("Regenerate cleaned transcript") },onClick={ queue("cleanup",JSONObject().put("rawRevisionId",entry.currentRawId));more=false })
-                    DropdownMenuItem(text={ Text("Reprocess recording") },onClick={ queue("reprocess");more=false })
+                    if(!entry.isLocalOnly) DropdownMenuItem(text={ Text("Reprocess recording") },onClick={ queue("reprocess");more=false })
                     if(entry.status in setOf("queued","transcribing","diarizing","cleaning")) DropdownMenuItem(text={ Text("Cancel processing") },onClick={ queue("cancel");more=false })
                     if(entry.audioVerified && !entry.localAudioRemoved) DropdownMenuItem(text={ Text("Remove phone audio copy") },onClick={
                         tasks.run { audio.stop();withContext(Dispatchers.IO) { repo.removePhoneAudio(entry.id) };tasks.message("Phone audio removed. Transcripts and Mac audio are retained.") };more=false
                     })
-                    DropdownMenuItem(text={ Text("Delete everywhere…") },onClick={ deleting=true;more=false })
+                    DropdownMenuItem(text={ Text(if(entry.isLocalOnly) "Delete from phone…" else "Delete everywhere…") },onClick={ deleting=true;more=false })
                 }
             }
         }
@@ -74,7 +74,11 @@ import java.io.File
             }
         }
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick={ if(entry.status in setOf("failed","cancelled") && entry.registered) queue("retry") else SyncWorker.enqueue(context,entry.id,true) }) { Text(if(entry.status in setOf("failed","cancelled")) "Retry" else "Check Mac") }
+            if(entry.isLocalOnly) Button(onClick={ tasks.run {
+                withContext(Dispatchers.IO) { requestDelivery(context,repo,entry.id) }
+                SyncWorker.enqueue(context,entry.id,true)
+            } }) { Text("Upload to Mac") }
+            else OutlinedButton(onClick={ if(entry.status in setOf("failed","cancelled") && entry.registered) queue("retry") else SyncWorker.enqueue(context,entry.id,true) }) { Text(if(entry.status in setOf("failed","cancelled")) "Retry" else "Check Mac") }
             if(entry.localAudioRemoved) TextButton(onClick={ tasks.run {
                 val config=PairingStore(context).load() ?: error("Pair your Mac first.")
                 withContext(Dispatchers.IO) { Api(config).download(entry.id,File(repo.directory(entry.id),"download.m4a"));repo.update(entry.id) { it.copy(localAudioRemoved=false) } }
@@ -82,6 +86,10 @@ import java.io.File
             } }) { Text("Retrieve audio") }
             else TextButton(onClick={ tasks.run { audio.play(entry) } },enabled=entry.parts.isNotEmpty()) { Text("Play audio") }
             TextButton(onClick={ audio.stop() }) { Text("Stop") }
+        }
+        if(entry.isLocalOnly) {
+            Notice("Saved only on this phone. Tap Upload to Mac when you want to share this recording with your server.")
+            return@Page
         }
         TabRow(selectedTabIndex=if(kind=="cleaned") 0 else 1) {
             Tab(selected=kind=="cleaned",onClick={ choseKind=true;kind="cleaned";historyId=null },text={ Text("Cleaned") })
@@ -136,11 +144,14 @@ import java.io.File
             speakers=false;SyncWorker.enqueue(context,entry.id,true);tasks.message("Speaker correction queued for the Mac.")
         }
     })
-    if(deleting) AlertDialog(onDismissRequest={ deleting=false },title={ Text("Delete everywhere?") },text={ Text("Delete this recording, audio, and all transcript revisions from the phone and paired Mac. If the Mac is unavailable, deletion waits to sync.") },confirmButton={ TextButton(onClick={ tasks.run {
-        audio.stop();withContext(Dispatchers.IO) { repo.update(entry.id) { it.copy(deletePending=true) } }
-        SyncWorker.enqueue(context,entry.id,true)
+    if(deleting) AlertDialog(onDismissRequest={ deleting=false },title={ Text(if(entry.isLocalOnly) "Delete from phone?" else "Delete everywhere?") },text={ Text(if(entry.isLocalOnly) "Delete this local recording and its audio from this phone." else "Delete this recording, audio, and all transcript revisions from the phone and paired Mac. If the Mac is unavailable, deletion waits to sync.") },confirmButton={ TextButton(onClick={ tasks.run {
+        audio.stop();withContext(Dispatchers.IO) {
+            if(entry.isLocalOnly) repo.remove(entry.id)
+            else repo.update(entry.id) { it.copy(deletePending=true) }
+        }
+        if(!entry.isLocalOnly) SyncWorker.enqueue(context,entry.id,true)
         deleting=false;onRemoved()
-    } }) { Text("Delete everywhere") } },dismissButton={ TextButton(onClick={ deleting=false }) { Text("Cancel") } })
+    } }) { Text(if(entry.isLocalOnly) "Delete from phone" else "Delete everywhere") } },dismissButton={ TextButton(onClick={ deleting=false }) { Text("Cancel") } })
 }
 
 private suspend fun resolveConflict(repo: Repository,entry: Entry,keep: Boolean,pairing: Pairing) = withContext(Dispatchers.IO) {

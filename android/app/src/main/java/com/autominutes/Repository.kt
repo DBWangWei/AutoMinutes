@@ -29,7 +29,13 @@ class Repository internal constructor(context: Context) {
     @Synchronized fun remove(id: String) { directory(id).deleteRecursively(); mutable.value = mutable.value.filterNot { it.id == id } }
     fun file(entry: Entry, part: AudioPart) = File(directory(entry.id),part.fileName)
     @Synchronized fun saveDraft(id: String, title: String, multiple: Boolean) {
-        update(id) { e -> require(e.parts.isNotEmpty()) { "No playable audio was saved." }; e.copy(title=title.ifBlank { "Recording" },kind=if(multiple) "meeting" else "memo",status="waiting_upload",activePartName=null) }
+        update(id) { e -> require(e.parts.isNotEmpty()) { "No playable audio was saved." }; e.copy(title=title.ifBlank { "Recording" },kind=if(multiple) "meeting" else "memo",status="local_only",uploadRequested=false,activePartName=null) }
+    }
+    @Synchronized fun requestUpload(id: String) {
+        update(id) { e ->
+            require(!e.isDraft && !e.deletePending && e.parts.isNotEmpty()) { "Save playable audio before uploading." }
+            if(e.isLocalOnly) e.copy(status="waiting_upload",uploadRequested=true,error=null) else e
+        }
     }
     @Synchronized fun edit(id: String, source: Revision, utterances: List<Utterance>, origin: String="edit") {
         update(id) { e ->

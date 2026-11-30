@@ -50,7 +50,7 @@ class RecordingService: Service() {
     }
     override fun onStartCommand(intent: Intent?,flags: Int,startId: Int): Int {
         when(intent?.action) {
-            START -> if(recorder==null && !stopping) startCapture()
+            START -> if(recorder==null && !stopping) startCapture(intent.getBooleanExtra("liveUpload",false))
             PAUSE -> pauseResume()
             STOP -> endCapture()
         }
@@ -67,10 +67,15 @@ class RecordingService: Service() {
             .addAction(android.R.drawable.ic_media_pause,"Stop and review",action(STOP,2)).build()
     }
     @Suppress("DEPRECATION") private fun newRecorder(): MediaRecorder = if(Build.VERSION.SDK_INT>=31) MediaRecorder(this) else MediaRecorder()
-    private fun startCapture() {
-        val draft=Entry(title="Recording ${java.time.LocalDateTime.now().toString().replace('T',' ').take(16)}",status="recording")
+    private fun startCapture(liveUpload: Boolean) {
+        val draft=Entry(title="Recording ${java.time.LocalDateTime.now().toString().replace('T',' ').take(16)}",status="recording",liveUpload=liveUpload,uploadRequested=liveUpload)
         entryId=draft.id;repo.put(draft)
         try {
+            if(liveUpload) {
+                val target=PairingStore(this,"space.enc").load() ?: error("先加入接收空间，再开启边录边传。")
+                PairingStore(this,"destination-${draft.id}.enc").save(target)
+                repo.update(draft.id) { it.copy(destinationId=target.spaceId,destinationName=target.spaceTitle) }
+            }
             if(Build.VERSION.SDK_INT>=30) startForeground(42,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(42,notification())
             check(StatFs(filesDir.path).availableBytes>64L*1024*1024) { "Free at least 64 MB before recording." }
             currentFile=File(repo.directory(draft.id),"part-0.m4a")
@@ -83,7 +88,7 @@ class RecordingService: Service() {
                     candidate.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                     candidate.setAudioChannels(1);candidate.setAudioSamplingRate(rate);candidate.setAudioEncodingBitRate(48000)
                     candidate.setOutputFile(currentFile!!.absolutePath)
-                    candidate.setMaxFileSize(720000L)
+                    candidate.setMaxFileSize(if(liveUpload) 180000L else 720000L)
                     candidate.setOnInfoListener { _,what,_ ->
                         if(stopping) return@setOnInfoListener
                         when(what) {
@@ -100,6 +105,7 @@ class RecordingService: Service() {
             startedAt=SystemClock.elapsedRealtime()
             repo.update(draft.id) { it.copy(activePartName=currentFile!!.name) }
             mutable.value=CaptureState(draft.id)
+            if(liveUpload) SyncWorker.enqueue(this,draft.id)
             scope.launch {
                 while(recorder!=null && !stopping) {
                     val time=elapsed()
@@ -135,7 +141,10 @@ class RecordingService: Service() {
         val part=withContext(Dispatchers.IO) {
             if(playableDuration(file)<=0) null else AudioPart(index,file.name,file.length(),Repository.hash(file))
         }
-        if(part!=null) repo.update(id) { e -> e.copy(parts=(e.parts.filterNot { it.index==index }+part).sortedBy { it.index }) }
+        if(part!=null) {
+            repo.update(id) { e -> e.copy(parts=(e.parts.filterNot { it.index==index }+part).sortedBy { it.index }) }
+            if(repo.get(id)?.liveUpload==true) SyncWorker.enqueue(this,id)
+        }
     }
     private fun pauseResume() {
         val active=recorder ?: return
@@ -159,7 +168,8 @@ class RecordingService: Service() {
             if(final!=null) finalizePart(id,index,final)
             finalizations.toList().joinAll()
             nextFile?.delete()
-            repo.update(id) { it.copy(status="review",durationMs=duration,activePartName=null,error=error) }
+            repo.update(id) { it.copy(status=if(it.liveUpload) "waiting_upload" else "review",durationMs=duration,activePartName=null,error=error) }
+            if(repo.get(id)?.liveUpload==true) SyncWorker.enqueue(this@RecordingService,id)
             mutable.value=CaptureState();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()
         }
     }
@@ -170,7 +180,7 @@ class RecordingService: Service() {
         const val STOP="com.autominutes.STOP"
         private val mutable=MutableStateFlow(CaptureState())
         val state=mutable.asStateFlow()
-        fun start(context: Context) = context.startForegroundService(Intent(context,RecordingService::class.java).setAction(START))
+        fun start(context: Context,liveUpload: Boolean=false) = context.startForegroundService(Intent(context,RecordingService::class.java).setAction(START).putExtra("liveUpload",liveUpload))
         fun action(context: Context,action: String) = context.startService(Intent(context,RecordingService::class.java).setAction(action))
         fun playableDuration(file: File): Long {
             val retriever=MediaMetadataRetriever()
@@ -188,9 +198,10 @@ class RecordingService: Service() {
                     if(playableDuration(file)>0) AudioPart(index,file.name,file.length(),Repository.hash(file)) else null
                 } ?: emptyList()
                 // Reindex only playable finalized parts; a corrupt active part remains on disk for diagnosis.
-                val parts=(entry.parts+recovered).sortedBy { it.index }.mapIndexed { i,p -> p.copy(index=i) }
+                val ordered=(entry.parts+recovered).sortedBy { it.index }
+                val parts=if(entry.liveUpload) ordered else ordered.mapIndexed { i,p -> p.copy(index=i) }
                 val duration=parts.sumOf { playableDuration(File(repo.directory(entry.id),it.fileName)) }
-                repo.put(entry.copy(parts=parts,durationMs=duration,status="review",activePartName=null,error="Recording was interrupted. Recovered playable audio is available for review; the unfinished segment may be missing."))
+                repo.put(entry.copy(parts=parts,durationMs=duration,status=if(entry.liveUpload) "waiting_upload" else "review",activePartName=null,error="Recording was interrupted. Recovered playable audio is available for review; the unfinished segment may be missing."))
             }
         }
     }

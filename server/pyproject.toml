@@ -22,3 +22,6 @@ include = ["autominutes*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.setuptools.package-data]
+autominutes = ["web/*.html", "web/*.css", "web/*.js"]

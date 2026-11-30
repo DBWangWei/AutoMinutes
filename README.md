@@ -1,34 +1,57 @@
 # AutoMinutes
 
-Android meeting and voice-memo recorder with a Mac-hosted speech-processing service. Record offline on the phone, then automatically transfer over the same local network when the paired Mac is available. All AI runs on the Mac by default.
+An Android audio intake app and a receiver service for lab meetings, everyday
+conversations and classroom discussion. Record locally or import existing audio,
+then choose what to upload. Explicit live mode delivers finalized segments while
+recording. Transcription, speaker separation and interpretation belong downstream.
 
-## What is implemented
+## Current development version
 
-- Recorder-first Android UI with pause/resume, a microphone foreground notification, and post-stop review.
-- Optional **Multiple speakers**, unchecked by default. Change it during capture or before Save: unchecked saves a voice memo, checked saves a meeting. The final selection applies to the whole recording.
-- Direct AAC/M4A capture, mono, targeting 24 kHz / 48 kbps (approximately 43 MB for two hours), with supported-rate fallback. Short finalized segments and atomic metadata support draft recovery; the active unfinished segment may be lost after an abrupt interruption.
-- Save automatically queues verified, resumable upload to the paired Mac. The phone retains recordings while the Mac is unavailable.
-- Mac pipeline: FFmpeg → multilingual whisper.cpp → local speaker diarization for meetings only → local Ollama cleanup. Speaker labels are anonymous until renamed; intended support is up to four speakers.
-- Raw and cleaned transcripts, source timestamps/playback, paragraph editing, speaker rename/merge/split/reassignment, revision history and restore, and explicit regeneration after raw edits.
-- Offline TXT, Markdown, PDF, and self-contained HTML5 export of the selected revision.
-- Retain audio on both devices; remove phone audio only after Mac verification; explicit deletion propagates to the Mac with a tombstone that prevents stale uploads from restoring it.
-- Paired HTTPS, a pinned Mac certificate, and Android Keystore-encrypted device credentials. No account system or public internet endpoint is required.
+- Chinese capture/library/connection UI; background capture, pause/resume and
+  recovery of playable segments. Ordinary recordings stay local until selected.
+- Receiving spaces with optional groups, reusable/rotatable invitation links and
+  QR codes. Public HTTPS uses platform trust; local receivers use certificate pins.
+- Opt-in live upload, immutable part manifests, size/SHA-256 verification and
+  receipt independent of AI processing. Selected space credentials are frozen per
+  recording so retries do not follow later destination changes.
+- Local playback with pause/seek, local-only rename, original-part export and
+  local-first audio import (64 MiB per imported file, up to two hours, supported
+  device codecs). Non-M4A imports currently require a receiving space for upload.
+- Receiver dashboard for spaces, invitations, member freshness, arrived audio,
+  history and evidence-linked Agent feedback. Stable receiver identity survives
+  server/browser restarts via the private CLI dashboard link.
+- Space-scoped Agent credentials and JSON context including original-audio URLs,
+  part offsets, hashes and feedback citations. Agent feedback is producer-supplied;
+  the service does not invent summaries or student confusion.
 
-This is the initial implementation. Build/test results establish software integration, not mixed Mandarin-English accuracy, speaker quality, phone battery use, or live microphone behavior. See [validation](docs/validation.md) for collected evidence and remaining device/model gates.
+**Still in development:** automatic analysis-provider runner, full offline/recovery
+and import/playback device validation, discussion selection on the phone, and
+public-host deployment documentation. Existing local Whisper/Ollama processing
+APIs remain available for legacy entries; they are not automatically run on the
+new space captures. Doubao ASR credentials are not required for audio delivery.
+See [implementation checklist](docs/classroom-plan.md), [API](docs/api.md),
+[design](docs/design.md) and [validation](docs/validation.md).
 
-## Start the Mac service
-
-Follow [server/README.md](server/README.md) to install FFmpeg, whisper.cpp, a **multilingual** Whisper model, Ollama plus a cleanup model, and the optional pyannote model/dependencies needed for meetings. Voice memos skip pyannote.
+## Start a receiver without AI models
 
 ```sh
-./server/setup_mac.sh
-# Configure model paths and install local models as described in server/README.md.
-./server/run_mac.sh
+cd server
+python3 -m venv .venv
+.venv/bin/pip install -e .
+.venv/bin/python -m autominutes --receive-only --advertise-host YOUR_LAN_IP
 ```
 
-The service prints a one-time pairing link and QR code. Open **Settings** in Android and paste the link, or scan it with a phone camera that can open the pairing URI. Both devices must reach each other on the same local network. Keep the Mac awake and service running to process; recording does not require a connection.
+Open the private **Receiver dashboard** link printed by the CLI. Create a space
+(with or without groups) and share its invitation QR with participants. The
+receiver-token file in the private data directory preserves receiver identity;
+keep that file with your database backups and do not share the dashboard link.
+Phone invitations are different from receiver credentials.
 
-The default speech engine is local whisper.cpp. Optional online text cleanup requires explicit configuration on the Mac and has no automatic fallback. Doubao file ASR is a future provider adapter; TTS/RTC is not part of this post-meeting pipeline.
+For local testing, phone and receiver must be mutually reachable; some campus
+Wi-Fi networks isolate clients. Public deployments need a reachable HTTPS origin
+and `AUTOMINUTES_PUBLIC_URL`. The repo does not provision a public host/domain.
+Keep the receiver awake while collecting audio. Recording itself works offline.
+For optional legacy speech processing, see [server setup](server/README.md).
 
 ## Build/install Android
 
@@ -42,6 +65,11 @@ Requires JDK 17 and Android SDK platform 35. Open `android/` in Android Studio, 
 
 APK: `android/app/build/outputs/apk/debug/app-debug.apk`. This is a debug build for development and device testing.
 
+For a self-contained toolchain, set `AUTOMINUTES_TOOLCHAIN` to a directory
+containing `sdk/` and `java/amazon-corretto-17.jdk/Contents/Home/`. The build
+script uses these only when `ANDROID_HOME` and `JAVA_HOME` are not already set.
+The default temporary-toolchain location remains `/tmp/autominutes-toolchain`.
+
 ```sh
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
@@ -51,15 +79,20 @@ Minimum Android version is 8.0 (API 26). Runtime microphone and, on recent Andro
 ## Use
 
 1. Tap **Record**. Select **Multiple speakers** if another person joins; you can also change it after stopping.
-2. **Stop**, review audio/title, then **Save**. Unpaired or unreachable Macs leave the recording queued locally.
-3. Open **Recordings** to follow transfer/processing and open the transcript. **Cleaned** opens by default, and **Raw** remains available if cleanup fails.
-4. Tap a timestamp to hear its source audio. **Edit** corrects one paragraph; **More** contains speakers, history, regeneration, and storage/deletion actions.
-5. Correcting Raw marks Cleaned **Needs update**. Generate a new cleaned revision when desired; earlier edits remain in History.
-6. **Share** exports the selected raw or cleaned revision with optional timestamps and meeting speaker names.
+2. **Stop**, review audio/title, then **Save on phone**. Every new recording stays local.
+3. In **Recordings**, select the recordings you want and tap **Upload selected**. You can also open one recording and tap **Upload to Mac**. Selected uploads wait locally if the Mac is unreachable.
+4. Open **Recordings** to follow transfer/processing and open the transcript. **Cleaned** opens by default, and **Raw** remains available if cleanup fails.
+5. Tap a timestamp to hear its source audio. **Edit** corrects one paragraph; **More** contains speakers, history, regeneration, and storage/deletion actions.
+6. Correcting Raw marks Cleaned **Needs update**. Generate a new cleaned revision when desired; earlier edits remain in History.
+7. **Share** exports the selected raw or cleaned revision with optional timestamps and meeting speaker names.
 
 If phone and Mac edits conflict, both revisions remain available. Choose **Keep local edits** to submit the phone's edits against the newer Mac base, or **Use Mac version** to select the Mac revision; local historical text remains preserved.
 
 ## Development
+
+To test real speech processing before using a phone, see the
+[audio-file validation command](server/README.md#test-a-recording-without-an-android-phone).
+It accepts local recordings and retains timestamped transcripts and stage reports.
 
 [Design](docs/plans/2026-11-04-autominutes-design.md) · [API](docs/api.md) · [Implementation plan](docs/plans/2026-11-04-autominutes-implementation.md) · [Domain glossary](CONTEXT.md)
 

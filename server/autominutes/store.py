@@ -138,6 +138,36 @@ class Store:
             self._save(entry)
             return entry
 
+    def receive(self, entry_id):
+        """Acknowledge durable audio delivery without scheduling inference."""
+        with self.lock, self.db:
+            entry = self.verify_audio(entry_id)
+            if entry["status"] == "waiting_upload":
+                entry["status"] = "received"
+            entry.setdefault("receivedAt", now())
+            self._save(entry)
+            return entry
+
+    def receiver_token(self):
+        """Stable local receiver identity, recoverable from the private data directory."""
+        path = self.directory / "receiver-token"
+        with self.lock, self.db:
+            if path.exists():
+                token = path.read_text().strip()
+                if not token.startswith("amr_") or len(token) < 40:
+                    raise RuntimeError("Invalid receiver-token file; restore it from your data backup")
+            else:
+                token = "amr_" + secrets.token_urlsafe(40)
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as output:
+                    output.write(token)
+                    output.flush()
+                    os.fsync(output.fileno())
+            os.chmod(path, 0o600)
+            self.db.execute("INSERT OR IGNORE INTO tokens VALUES(?,?,?)",
+                (hashlib.sha256(token.encode()).hexdigest(), "Receiver dashboard", time.time()))
+            return token
+
     def issue_pairing(self, code=None, lifetime=600):
         code = code or secrets.token_urlsafe(32)
         with self.lock, self.db:
@@ -150,8 +180,7 @@ class Store:
         with self.lock, self.db:
             row = self.db.execute("SELECT expires FROM pairing WHERE hash=?", (hashlib.sha256(code.encode()).hexdigest(),)).fetchone()
             if not row or row[0] < time.time():
-                raise HTTPException(401, "Pairing link expired or already used; generate a new link on the Mac")
-            self.db.execute("DELETE FROM pairing")
+                raise HTTPException(401, "Pairing link expired or replaced; generate a new link on the Mac")
             self.db.execute("INSERT INTO tokens VALUES(?,?,?)", (hashlib.sha256(token.encode()).hexdigest(), device, time.time()))
         return token
 

@@ -29,8 +29,38 @@ class RepositoryTest {
         val draft=recording();repo.put(draft)
         repo.saveDraft(draft.id,"A person joined",true)
         val saved=Repository(context).get(draft.id)!!
-        assertEquals("meeting",saved.kind);assertEquals("waiting_upload",saved.status)
+        assertEquals("meeting",saved.kind);assertEquals("local_only",saved.status)
         assertEquals(draft.parts,saved.parts);assertTrue(repo.file(saved,saved.parts.single()).exists())
+    }
+
+    @Test fun localSaveAndUploadChoiceSurviveRestart() {
+        val draft=recording();repo.put(draft)
+        repo.saveDraft(draft.id,"Private discussion",false)
+        val other=recording();repo.put(other);repo.saveDraft(other.id,"Unselected",true)
+        val recreated=Repository(context)
+        assertTrue(recreated.get(draft.id)!!.isLocalOnly)
+        assertFalse(recreated.get(draft.id)!!.isDraft)
+        assertFalse(recreated.get(draft.id)!!.registered)
+        recreated.requestUpload(draft.id)
+        val queued=Repository(context).get(draft.id)!!
+        assertEquals("waiting_upload",queued.status)
+        assertFalse(queued.isLocalOnly)
+        assertTrue(queued.uploadRequested)
+        assertEquals(draft.parts,queued.parts)
+        assertTrue(Repository(context).get(other.id)!!.isLocalOnly)
+        recreated.requestUpload(draft.id)
+        assertEquals(queued,Repository(context).get(draft.id))
+    }
+    @Test fun legacyUnsentRecordingsRequireSelectionAfterUpgrade() {
+        val legacy=recording().copy(status="waiting_upload").json().apply { remove("uploadRequested") }
+        assertTrue(Entry.parse(legacy).isLocalOnly)
+        // Already registered recordings continue syncing their existing server copy.
+        assertFalse(Entry.parse(legacy.put("registered",true)).isLocalOnly)
+    }
+    @Test fun cannotUploadAnUnsavedDraft() {
+        val draft=recording();repo.put(draft)
+        assertThrows(IllegalArgumentException::class.java) { repo.requestUpload(draft.id) }
+        assertEquals("review",Repository(context).get(draft.id)!!.status)
     }
     @Test fun phoneRemovalRequiresVerifiedMacAndRetainsTranscripts() {
         val draft=recording()

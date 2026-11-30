@@ -10,6 +10,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from . import __version__
 from .body_limit import BodyLimitMiddleware
+from .spaces import install_spaces
+from .dashboard import install_dashboard
 from .models import CleanupInput, EntryInput, JobCommandInput, PairInput, RevisionInput, SpeakerInput
 from .pipeline import Engine
 from .providers import LocalProviders
@@ -85,6 +87,19 @@ def create_app(data_dir=None, *, providers=None, start_worker=True, pairing_code
         finally:
             temporary.unlink(missing_ok=True)
 
+    @app.post("/v1/entries/{entry_id}/complete", dependencies=[Depends(authorize)])
+    def complete(entry_id: UUID):
+        return store.receive(str(entry_id))
+
+    @app.get("/v1/entries/{entry_id}/parts/{index}/audio", dependencies=[Depends(authorize)])
+    def original_part(entry_id: UUID, index: int):
+        value = store.get(str(entry_id))
+        store.part(str(entry_id), index)
+        path = store.entry_dir(str(entry_id)) / f"part-{index:04d}.m4a"
+        if index not in value["receivedParts"] or not path.is_file():
+            raise HTTPException(409, "Audio part has not arrived yet")
+        return FileResponse(path, media_type="audio/mp4", filename=path.name)
+
     def schedule(entry_id, mode, source=None, request_id=None):
         result = store.schedule(str(entry_id), mode, source, str(request_id) if request_id else None)
         engine.wake.set()
@@ -133,4 +148,6 @@ def create_app(data_dir=None, *, providers=None, start_worker=True, pairing_code
     def speakers(entry_id: UUID, value: SpeakerInput):
         return store.speaker_operation(str(entry_id), value.model_dump(mode="json"))
 
+    install_dashboard(app, authorize)
+    install_spaces(app, store)
     return app
