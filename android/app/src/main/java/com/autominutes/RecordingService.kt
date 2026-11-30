@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import org.json.JSONObject
 
 data class CaptureState(val id: String?=null,val paused: Boolean=false,val elapsedMs: Long=0,val level: Float=0f,val stopping: Boolean=false)
 
@@ -105,7 +106,23 @@ class RecordingService: Service() {
             startedAt=SystemClock.elapsedRealtime()
             repo.update(draft.id) { it.copy(activePartName=currentFile!!.name) }
             mutable.value=CaptureState(draft.id)
-            if(liveUpload) SyncWorker.enqueue(this,draft.id)
+            if(liveUpload) {
+                SyncWorker.enqueue(this,draft.id)
+                scope.launch(Dispatchers.IO) {
+                    val target=PairingStore(this@RecordingService,"destination-${draft.id}.enc").load()
+                    if(target!=null) {
+                        val api=Api(target)
+                        while(mutable.value.id==draft.id && !mutable.value.stopping) {
+                            val state=mutable.value
+                            repo.update(draft.id) { it.copy(durationMs=state.elapsedMs) }
+                            runCatching { api.request("POST","/v1/spaces/heartbeat",JSONObject()
+                                .put("state",if(state.paused) "paused" else "recording")
+                                .put("recordedMs",state.elapsedMs)) }
+                            delay(15000)
+                        }
+                    }
+                }
+            }
             scope.launch {
                 while(recorder!=null && !stopping) {
                     val time=elapsed()

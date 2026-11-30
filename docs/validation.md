@@ -107,3 +107,12 @@ No physical-phone capture, Android UI/browser rehearsal, real Whisper/diarizatio
   fingerprint is explicitly synthetic and is not a working device invitation.
 - The primary in-app browser timed out twice; existing Chrome DevTools was used
   instead. No user production receiver data was modified.
+
+## Deployment configuration
+
+- Docker Compose configuration validates with `deploy/.env.example`.
+- CLI rejects `--http` unless a public HTTPS origin is explicitly configured.
+- Container build/run remains unverified: Docker CLI is installed but the daemon
+  was not running (`docker.sock` missing). No public deployment was performed.
+- After heartbeat updates, Android assemble/unit tests/lint pass; Python suite
+  remains 49 passing tests. Live capture sends periodic status even while paused.

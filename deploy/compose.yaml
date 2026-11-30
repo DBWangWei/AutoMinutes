@@ -1,0 +1,29 @@
+services:
+  receiver:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    environment:
+      AUTOMINUTES_PUBLIC_URL: https://${AUTOMINUTES_DOMAIN:?Set AUTOMINUTES_DOMAIN in .env}
+    volumes:
+      - recordings:/data
+    restart: unless-stopped
+  https:
+    image: caddy:2-alpine
+    environment:
+      AUTOMINUTES_DOMAIN: ${AUTOMINUTES_DOMAIN:?Set AUTOMINUTES_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy_config:/config
+    depends_on:
+      receiver:
+        condition: service_healthy
+    restart: unless-stopped
+volumes:
+  recordings:
+  certificates:
+  caddy_config:

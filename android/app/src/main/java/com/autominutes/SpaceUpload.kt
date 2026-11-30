@@ -49,6 +49,7 @@ fun syncSpace(context: Context,repo: Repository,id: String): Result {
         val receipt=api.request("POST","$root/complete",JSONObject().put("partCount",entry.parts.size))
         check(receipt.getString("status")=="received")
         repo.update(id) { it.copy(status="received",audioVerified=true,receivedParts=received(receipt),error=null) }
+        if(entry.liveUpload) runCatching { api.request("POST","/v1/spaces/heartbeat",JSONObject().put("state","finished").put("recordedMs",entry.durationMs)) }
         return Result.success()
     } catch(e: Exception) {
         repo.update(id) { it.copy(error=e.message ?: "等待连接接收空间") }

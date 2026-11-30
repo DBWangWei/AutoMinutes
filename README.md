@@ -26,11 +26,11 @@ recording. Transcription, speaker separation and interpretation belong downstrea
 
 **Still in development:** automatic analysis-provider runner, full offline/recovery
 and import/playback device validation, discussion selection on the phone, and
-public-host deployment documentation. Existing local Whisper/Ollama processing
+verification on a real public host. Existing local Whisper/Ollama processing
 APIs remain available for legacy entries; they are not automatically run on the
 new space captures. Doubao ASR credentials are not required for audio delivery.
 See [implementation checklist](docs/classroom-plan.md), [API](docs/api.md),
-[design](docs/design.md) and [validation](docs/validation.md).
+[design](docs/design.md), [deployment](docs/deployment.md) and [validation](docs/validation.md).
 
 ## Start a receiver without AI models
 
