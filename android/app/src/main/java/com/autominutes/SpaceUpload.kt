@@ -32,7 +32,7 @@ fun syncSpace(context: Context,repo: Repository,id: String): Result {
             .put("state",when(entry.status) { "recording"->"recording"; "paused"->"paused"; else->"uploading" })
             .put("recordedMs",entry.durationMs)) }
         val root="/v1/spaces/captures/$id"
-        var remote=api.request("POST","/v1/spaces/captures",JSONObject().put("id",id).put("title",entry.title).put("createdAt",entry.createdAt))
+        var remote=api.request("POST","/v1/spaces/captures",JSONObject().put("id",id).put("title",entry.title).put("createdAt",entry.createdAt).put("discussionId",target.discussionId))
         fun received(value: JSONObject): List<Int> = value.getJSONArray("receivedParts").let { a -> (0 until a.length()).map(a::getInt) }
         repo.update(id) { it.copy(registered=true,receivedParts=received(remote),error=null) }
         for(part in entry.parts) {

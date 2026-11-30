@@ -162,3 +162,10 @@ previous invite links stop admitting new members but existing member tokens stay
 valid. The CLI supplies the advertised local origin and certificate fingerprint;
 reverse-proxy deployments can configure `AUTOMINUTES_PUBLIC_URL=https://...`.
 The receiver UI is repository-hosted, not a separately deployed Sites website.
+
+Discussion-specific invitations: `POST /v1/spaces/{id}/invitations?discussionId=UUID`
+validates the discussion belongs to the space and associates newly issued invites
+with it. Join responses include optional discussionId/discussionTitle; Android
+stores them with the destination credential snapshot and uploads capture metadata
+accordingly. Omitting the parameter yields general-purpose space invitations.
+Existing memberships and pending uploads retain their previous destination.

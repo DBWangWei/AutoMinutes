@@ -25,6 +25,7 @@ import org.json.JSONObject
             Text("连接实验室或老师的空间，用于组会、课堂和日常讨论。分组可选。")
             space?.let { target ->
                 Text(target.spaceTitle.orEmpty(),style=MaterialTheme.typography.titleMedium)
+                target.discussionTitle?.let { Text("讨论 · $it") }
                 target.groupName?.let { Text("小组 · $it") }
                 Text("已加入 · ${target.host}",style=MaterialTheme.typography.bodySmall)
                 Row {
@@ -38,7 +39,7 @@ import org.json.JSONObject
                     TextButton(enabled=!busy,onClick={ store.clear();space=null;status="" }) { Text("退出空间") }
                 }
             }
-            if(space==null) {
+            if(space==null || link.isNotBlank()) {
                 OutlinedTextField(link,{ link=it },label={ Text("邀请链接") },maxLines=2,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
                 Button(enabled=!busy && link.isNotBlank(),onClick={ tasks.run {
                     busy=true
@@ -46,7 +47,7 @@ import org.json.JSONObject
                         val joined=withContext(Dispatchers.IO) { Api.joinSpace(link).also(store::save) }
                         space=joined;link="";status="已加入接收空间"
                     } finally { busy=false }
-                } }) { Text(if(busy) "正在加入…" else "加入空间") }
+                } }) { Text(if(busy) "正在加入…" else if(space==null) "加入空间" else "使用这份邀请") }
             }
             if(status.isNotBlank()) Text(status)
         }

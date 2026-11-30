@@ -28,9 +28,9 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
-data class Pairing(val host: String, val port: Int, val fingerprint: String, val token: String, val spaceId: String? = null, val spaceTitle: String? = null, val groupName: String? = null) {
-    fun json() = JSONObject().put("host",host).put("port",port).put("fingerprint",fingerprint).put("token",token).put("spaceId",spaceId).put("spaceTitle",spaceTitle).put("groupName",groupName)
-    companion object { fun parse(j: JSONObject) = Pairing(j.getString("host"),j.getInt("port"),j.getString("fingerprint"),j.optString("token"),j.stringOrNull("spaceId"),j.stringOrNull("spaceTitle"),j.stringOrNull("groupName")) }
+data class Pairing(val host: String, val port: Int, val fingerprint: String, val token: String, val spaceId: String? = null, val spaceTitle: String? = null, val groupName: String? = null, val discussionId: String? = null, val discussionTitle: String? = null) {
+    fun json() = JSONObject().put("host",host).put("port",port).put("fingerprint",fingerprint).put("token",token).put("spaceId",spaceId).put("spaceTitle",spaceTitle).put("groupName",groupName).put("discussionId",discussionId).put("discussionTitle",discussionTitle)
+    companion object { fun parse(j: JSONObject) = Pairing(j.getString("host"),j.getInt("port"),j.getString("fingerprint"),j.optString("token"),j.stringOrNull("spaceId"),j.stringOrNull("spaceTitle"),j.stringOrNull("groupName"),j.stringOrNull("discussionId"),j.stringOrNull("discussionTitle")) }
 }
 class PairingStore(context: Context, name: String = "pairing.enc") {
     private val atomic = AtomicFile(File(context.filesDir,name))
@@ -156,7 +156,7 @@ class Api(private val pairing: Pairing) {
             val candidate=Pairing(endpoint.host!!,if(endpoint.port==-1) 443 else endpoint.port,uri.getQueryParameter("fingerprint").orEmpty(),"")
             val invitation=uri.getQueryParameter("invitation") ?: error("Invitation is missing.")
             val result=Api(candidate).request("POST","/v1/spaces/join",JSONObject().put("invitation",invitation).put("deviceName","${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"))
-            return candidate.copy(token=result.getString("deviceToken"),spaceId=result.getString("spaceId"),spaceTitle=result.getString("spaceTitle"),groupName=result.stringOrNull("groupName"))
+            return candidate.copy(token=result.getString("deviceToken"),spaceId=result.getString("spaceId"),spaceTitle=result.getString("spaceTitle"),groupName=result.stringOrNull("groupName"),discussionId=result.stringOrNull("discussionId"),discussionTitle=result.stringOrNull("discussionTitle"))
         }
         fun parseUri(raw: String): Pair<Pairing,String> {
             val uri=Uri.parse(raw.trim())

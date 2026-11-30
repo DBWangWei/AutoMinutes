@@ -44,6 +44,7 @@ def install_spaces(app, store):
           title TEXT NOT NULL, created REAL NOT NULL, closed INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS space_groups(id TEXT PRIMARY KEY, space_id TEXT NOT NULL,
           name TEXT NOT NULL, invitation TEXT UNIQUE NOT NULL);
+        CREATE TABLE IF NOT EXISTS invitation_discussions(invitation TEXT PRIMARY KEY, discussion_id TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS discussions(id TEXT PRIMARY KEY, space_id TEXT NOT NULL,
           title TEXT NOT NULL, created REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS space_members(token TEXT PRIMARY KEY, id TEXT UNIQUE NOT NULL,
@@ -103,7 +104,8 @@ def install_spaces(app, store):
             token, mid = secrets.token_urlsafe(40), str(uuid4())
             store.db.execute("INSERT INTO space_members VALUES(?,?,?,?,?,?)",
                              (hashed(token), mid, group["id"], value.deviceName, time.time(), '{}'))
-            return {"deviceToken": token, "memberId": mid, "spaceId": group["space_id"],
+            discussion=store.db.execute("SELECT d.id,d.title FROM invitation_discussions i JOIN discussions d ON d.id=i.discussion_id WHERE i.invitation=?", (hashed(value.invitation),)).fetchone()
+            return {"discussionId":discussion["id"] if discussion else None,"discussionTitle":discussion["title"] if discussion else None,"deviceToken": token, "memberId": mid, "spaceId": group["space_id"],
                     "spaceTitle": group["title"], "groupId": group["id"] if group["name"] else None, "groupName": group["name"] or None}
 
     @router.post("/heartbeat")
@@ -155,15 +157,19 @@ def install_spaces(app, store):
                 "SELECT * FROM discussions WHERE space_id=? ORDER BY created DESC", (str(space_id),)).fetchall()]}
 
     @router.post("/{space_id}/invitations")
-    def rotate_invitations(space_id: UUID, owner=Depends(owner_credential)):
+    def rotate_invitations(space_id: UUID, discussionId: UUID | None = None, owner=Depends(owner_credential)):
         with store.lock, store.db:
             space=owned(space_id,owner)
             if space["closed"]:
                 raise HTTPException(409,"Space is closed")
+            if discussionId and not store.db.execute("SELECT 1 FROM discussions WHERE id=? AND space_id=?",(str(discussionId),str(space_id))).fetchone():
+                raise HTTPException(404,"Discussion not found in this space")
             groups=[]
             for row in store.db.execute("SELECT id,name FROM space_groups WHERE space_id=?",(str(space_id),)).fetchall():
                 invitation=secrets.token_urlsafe(32)
                 store.db.execute("UPDATE space_groups SET invitation=? WHERE id=?",(hashed(invitation),row["id"]))
+                if discussionId:
+                    store.db.execute("INSERT INTO invitation_discussions VALUES(?,?)",(hashed(invitation),str(discussionId)))
                 groups.append({"id":row["id"],"name":row["name"] or None,"invitation":invitation})
             return {"id":str(space_id),"title":space["title"],"groups":groups}
 

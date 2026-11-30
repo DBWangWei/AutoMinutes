@@ -77,3 +77,26 @@ def test_lab_space_without_groups_and_repeat_discussions(tmp_path):
         student = {'Authorization': 'Bearer ' + joined['deviceToken']}
         assert client.get(root + '/discussions', headers=student).status_code == 401
         assert client.post(root + '/discussions', headers=student, json={'id': str(uuid4()), 'title': 'intrusion'}).status_code == 401
+
+
+def test_invitation_carries_optional_discussion_and_rejects_other_space(tmp_path):
+    from uuid import uuid4
+    app=create_app(tmp_path,start_worker=False,pairing_code='receiver')
+    with TestClient(app) as client:
+        token=client.post('/v1/pair',json={'code':'receiver','deviceName':'owner'}).json()['deviceToken']
+        owner={'Authorization':'Bearer '+token}
+        space=client.post('/v1/spaces',headers=owner,json={'title':'Lab'}).json()
+        other=client.post('/v1/spaces',headers=owner,json={'title':'Other'}).json()
+        discussion=str(uuid4())
+        root='/v1/spaces/'+space['id']
+        client.post(root+'/discussions',headers=owner,json={'id':discussion,'title':'Weekly meeting'})
+        assert client.post('/v1/spaces/'+other['id']+'/invitations?discussionId='+discussion,headers=owner).status_code==404
+        invite=client.post(root+'/invitations?discussionId='+discussion,headers=owner).json()['groups'][0]['invitation']
+        result=client.post('/v1/spaces/join',json={'invitation':invite,'deviceName':'phone'}).json()
+        assert result['discussionId']==discussion
+        assert result['discussionTitle']=='Weekly meeting'
+        assert result['groupId'] is None
+        member={'Authorization':'Bearer '+result['deviceToken']}
+        capture=client.post('/v1/spaces/captures',headers=member,json={'id':str(uuid4()),'title':'Recording','createdAt':'2026-11-30T00:00:00Z','discussionId':discussion})
+        assert capture.status_code==200
+        assert capture.json()['discussionId']==discussion

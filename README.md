@@ -28,7 +28,7 @@ A [reference Agent consumer](docs/agent-consumer.md) supports local transcriptio
 and an explicitly configured analysis endpoint. No real analysis provider is
 configured in this workspace.
 
-**Still in development:** full playback/device validation, discussion selection on the phone, and
+**Still in development:** full playback/device validation and
 verification on a real public host. Existing local Whisper/Ollama processing
 APIs remain available for legacy entries; they are not automatically run on the
 new space captures. Doubao ASR credentials are not required for audio delivery.
