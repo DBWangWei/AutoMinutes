@@ -11,10 +11,10 @@ fun JSONObject.stringOrNull(key: String): String? = if (has(key) && !isNull(key)
 fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 fun <T> List<T>.jsonArray(convert: (T) -> Any): JSONArray = JSONArray().also { a -> forEach { a.put(convert(it)) } }
 
-data class AudioPart(val index: Int, val fileName: String, val sizeBytes: Long, val sha256: String) {
-    fun json() = JSONObject().put("index", index).put("fileName", fileName).put("sizeBytes", sizeBytes).put("sha256", sha256)
-    fun manifest() = json().apply { remove("fileName") }
-    companion object { fun parse(j: JSONObject) = AudioPart(j.getInt("index"), j.optString("fileName", "part-${j.getInt("index")}.m4a"), j.getLong("sizeBytes"), j.getString("sha256")) }
+data class AudioPart(val index: Int, val fileName: String, val sizeBytes: Long, val sha256: String, val recordedAt: String? = null) {
+    fun json() = JSONObject().put("index", index).put("fileName", fileName).put("sizeBytes", sizeBytes).put("sha256", sha256).put("recordedAt",recordedAt)
+    fun manifest() = json().apply { remove("fileName"); remove("recordedAt") }
+    companion object { fun parse(j: JSONObject) = AudioPart(j.getInt("index"), j.optString("fileName", "part-${j.getInt("index")}.m4a"), j.getLong("sizeBytes"), j.getString("sha256"),j.stringOrNull("recordedAt")) }
 }
 data class Speaker(val id: String, val name: String) {
     fun json() = JSONObject().put("id", id).put("name", name)

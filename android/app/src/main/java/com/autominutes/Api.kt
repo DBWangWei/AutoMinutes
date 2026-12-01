@@ -28,9 +28,9 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
-data class Pairing(val host: String, val port: Int, val fingerprint: String, val token: String, val spaceId: String? = null, val spaceTitle: String? = null, val groupName: String? = null, val discussionId: String? = null, val discussionTitle: String? = null) {
-    fun json() = JSONObject().put("host",host).put("port",port).put("fingerprint",fingerprint).put("token",token).put("spaceId",spaceId).put("spaceTitle",spaceTitle).put("groupName",groupName).put("discussionId",discussionId).put("discussionTitle",discussionTitle)
-    companion object { fun parse(j: JSONObject) = Pairing(j.getString("host"),j.getInt("port"),j.getString("fingerprint"),j.optString("token"),j.stringOrNull("spaceId"),j.stringOrNull("spaceTitle"),j.stringOrNull("groupName"),j.stringOrNull("discussionId"),j.stringOrNull("discussionTitle")) }
+data class Pairing(val host: String, val port: Int, val fingerprint: String, val token: String, val spaceId: String? = null, val spaceTitle: String? = null, val groupName: String? = null, val discussionId: String? = null, val discussionTitle: String? = null, val teacherName: String? = null, val memberStatus: String = "joined") {
+    fun json() = JSONObject().put("host",host).put("port",port).put("fingerprint",fingerprint).put("token",token).put("spaceId",spaceId).put("spaceTitle",spaceTitle).put("groupName",groupName).put("discussionId",discussionId).put("discussionTitle",discussionTitle).put("teacherName",teacherName).put("memberStatus",memberStatus)
+    companion object { fun parse(j: JSONObject) = Pairing(j.getString("host"),j.getInt("port"),j.getString("fingerprint"),j.optString("token"),j.stringOrNull("spaceId"),j.stringOrNull("spaceTitle"),j.stringOrNull("groupName"),j.stringOrNull("discussionId"),j.stringOrNull("discussionTitle"),j.stringOrNull("teacherName"),j.optString("memberStatus","joined")) }
 }
 class PairingStore(context: Context, name: String = "pairing.enc") {
     private val atomic = AtomicFile(File(context.filesDir,name))
@@ -158,7 +158,7 @@ class Api(private val pairing: Pairing) {
             val result=Api(candidate).request("POST","/v1/spaces/join",JSONObject().put("invitation",invitation).put("resumeTokens",memberships.filter { it.host==candidate.host && it.port==candidate.port && it.fingerprint==candidate.fingerprint }.map { it.token }.jsonArray { it }).put("deviceName","${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"))
             val joined=candidate.copy(token=result.getString("deviceToken"),spaceId=result.getString("spaceId"),spaceTitle=result.getString("spaceTitle"),groupName=result.stringOrNull("groupName"),discussionId=result.stringOrNull("discussionId"),discussionTitle=result.stringOrNull("discussionTitle"))
             val membership=Api(joined).request("GET","/v1/spaces/membership")
-            return joined.copy(spaceTitle=membership.getString("path"),groupName=null,discussionTitle=null)
+            return joined.copy(spaceTitle=membership.getString("path"),groupName=null,discussionTitle=null,teacherName=membership.stringOrNull("teacherName"),memberStatus=membership.getString("status"))
         }
         fun parseUri(raw: String): Pair<Pairing,String> {
             val uri=Uri.parse(raw.trim())

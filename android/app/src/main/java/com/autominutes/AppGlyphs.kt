@@ -26,15 +26,24 @@ import androidx.compose.material3.MaterialTheme
     Canvas(Modifier.size(24.dp)) {
         val w=size.width;val h=size.height;val stroke=Stroke(1.8.dp.toPx())
         when(name) {
-            "Record" -> {drawCircle(color,style=stroke);drawCircle(color,radius=w*.18f)}
+            "Record", "recordings" -> {drawCircle(color,style=stroke);drawCircle(color,radius=w*.18f)}
             "Recordings" -> {
                 drawRoundRect(color,Offset(w*.12f,h*.06f),Size(w*.76f,h*.88f),CornerRadius(3.dp.toPx()),style=stroke)
                 for(i in 1..3) drawLine(color,Offset(w*.3f,h*i*.23f),Offset(w*.7f,h*i*.23f),1.8.dp.toPx())
             }
+            "groups" -> {
+                drawRoundRect(color,Offset(w*.08f,h*.28f),Size(w*.84f,h*.58f),CornerRadius(2.dp.toPx()),style=stroke)
+                drawLine(color,Offset(w*.1f,h*.28f),Offset(w*.1f,h*.14f),1.8.dp.toPx())
+                drawLine(color,Offset(w*.1f,h*.14f),Offset(w*.44f,h*.14f),1.8.dp.toPx())
+                drawLine(color,Offset(w*.44f,h*.14f),Offset(w*.52f,h*.28f),1.8.dp.toPx())
+            }
             else -> {
-                drawCircle(color,w*.17f,Offset(w*.23f,h*.5f),style=stroke)
-                drawCircle(color,w*.17f,Offset(w*.77f,h*.5f),style=stroke)
-                drawLine(color,Offset(w*.4f,h*.5f),Offset(w*.6f,h*.5f),1.8.dp.toPx())
+                drawLine(color,Offset(w*.5f,h*.7f),Offset(w*.5f,h*.12f),1.8.dp.toPx())
+                drawLine(color,Offset(w*.5f,h*.12f),Offset(w*.27f,h*.36f),1.8.dp.toPx())
+                drawLine(color,Offset(w*.5f,h*.12f),Offset(w*.73f,h*.36f),1.8.dp.toPx())
+                drawLine(color,Offset(w*.15f,h*.65f),Offset(w*.15f,h*.88f),1.8.dp.toPx())
+                drawLine(color,Offset(w*.15f,h*.88f),Offset(w*.85f,h*.88f),1.8.dp.toPx())
+                drawLine(color,Offset(w*.85f,h*.65f),Offset(w*.85f,h*.88f),1.8.dp.toPx())
             }
         }
     }

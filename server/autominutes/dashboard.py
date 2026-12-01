@@ -21,7 +21,7 @@ def install_dashboard(app, authorize):
     def asset(name: str):
         if name not in ('app.js','style.css'):
             raise HTTPException(404)
-        return FileResponse(folder/name)
+        return FileResponse(folder/name,headers={'Cache-Control':'no-cache'})
     @app.get('/v1/connection',dependencies=[Depends(authorize)])
     def connection():
         public=os.environ.get('AUTOMINUTES_PUBLIC_URL')

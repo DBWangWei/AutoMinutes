@@ -31,11 +31,11 @@ fun AudioLevelMeter(level: Float, paused: Boolean) {
     val inactive=MaterialTheme.colorScheme.surfaceVariant
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-            Text("Microphone level",style=MaterialTheme.typography.labelMedium)
-            Text(if(paused) "Paused" else "Live",style=MaterialTheme.typography.labelMedium)
+            Text("麦克风音量",style=MaterialTheme.typography.labelMedium)
+            Text(if(paused) "已暂停" else "实时",style=MaterialTheme.typography.labelMedium)
         }
         Canvas(Modifier.fillMaxWidth().height(12.dp).semantics {
-            contentDescription=if(paused) "Microphone level paused" else "Live microphone level"
+            contentDescription=if(paused) "麦克风音量（已暂停）" else "实时麦克风音量"
         }) {
             val count=32
             val gap=3.dp.toPx()

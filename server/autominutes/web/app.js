@@ -1,32 +1,143 @@
 'use strict';
-const $=id=>document.getElementById(id);
-let user=null,csrf='',selected=null,connection=null,refreshing=false,generation=0;
-const incomingLegacy=new URLSearchParams(location.hash.slice(1)).get('receiver')||sessionStorage.getItem('autominutes.receiver')||'';
+const $ = id => document.getElementById(id);
+const state = {user:null,csrf:'',groups:[],groupId:null,tab:'recordings',records:[],overview:null,recordId:null,generation:0,loading:false,authMode:'login'};
+const legacyCredential = new URLSearchParams(location.hash.slice(1)).get('receiver') || sessionStorage.getItem('autominutes.receiver') || '';
 sessionStorage.removeItem('autominutes.receiver');
-if(location.hash)history.replaceState(null,'',location.pathname+location.search);
-const urls=[];
-function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
-function message(text){$('status').textContent=text||''}
-async function api(path,method='GET',body){const started=generation;const response=await fetch(path,{method,credentials:'same-origin',headers:{...(method!=='GET'?{'X-CSRF-Token':csrf}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});if(!response.ok){let data=await response.json().catch(()=>({}));if(response.status===401&&started===generation&&!path.startsWith('/v1/auth/')){user=null;csrf='';resetWorkspace();signedIn()}throw Error(typeof data.detail==='string'?data.detail:`请求失败 (${response.status})`)}return response.json()}
-function act(fn){return async e=>{e?.preventDefault();try{message('');await fn()}catch(error){message(error.message)}}}
-function button(text,fn,cls){const b=el('button',text,cls);b.onclick=act(fn);return b}
-function clearMedia(){urls.splice(0).forEach(URL.revokeObjectURL)}
-function signedIn(){ $('login').hidden=!!user;$('workspace').hidden=!user;$('logout').hidden=!user;$('accountName').textContent=user?.username||'';$('accountPanel').hidden=!user }
-function resetWorkspace(){generation++;selected=null;clearMedia();for(const id of ['captures','members','spaces','invitations'])$(id).replaceChildren();$('invitations').hidden=true;$('selected').replaceChildren(el('p','选择或创建一个组。'))}
-function useSession(data){user=data.user;csrf=data.csrfToken;signedIn()}
-$('loginForm').onsubmit=async event=>{event.preventDefault();const submit=event.submitter;const mode=submit?.value||'login';const buttons=Array.from($('loginForm').querySelectorAll('button'));buttons.forEach(b=>b.disabled=true);try{message('');const data=await api('/v1/auth/'+mode,'POST',{username:$('username').value.trim(),password:$('password').value});resetWorkspace();useSession(data);$('password').value='';if(incomingLegacy)$('legacyCredential').value=incomingLegacy;await loadSpaces()}catch(error){message(error.message)}finally{buttons.forEach(b=>b.disabled=false)}};
-$('logout').onclick=act(async()=>{await api('/v1/auth/logout','POST');user=null;csrf='';resetWorkspace();$('passwordForm').reset();$('legacyForm').reset();signedIn()});
-$('passwordForm').onsubmit=act(async()=>{if($('newPassword').value!==$('confirmPassword').value)throw Error('两次新密码不一致。');useSession(await api('/v1/auth/password','POST',{currentPassword:$('currentPassword').value,newPassword:$('newPassword').value}));$('passwordForm').reset();message('密码已修改，其他设备已退出登录。')});
-$('legacyForm').onsubmit=act(async()=>{let credential=$('legacyCredential').value.trim();if(credential.includes('#receiver='))credential=new URL(credential).hash.slice('#receiver='.length);const result=await api('/v1/auth/claim-legacy','POST',{credential});$('legacyForm').reset();await loadSpaces();message(`已迁移 ${result.migratedGroups} 个组，原邀请和学生成员状态保留。`)});
-async function loadSpaces(){const started=generation;const data=await api('/v1/spaces');if(started!==generation||!user)return;$('spaces').replaceChildren();const add=(parent,depth)=>{for(const space of data.spaces.filter(s=>(s.parentId||null)===parent)){$('spaces').append(button('　'.repeat(depth)+space.title,async()=>{clearMedia();selected=space;$('invitations').hidden=true;await refresh()},'secondary'));add(space.id,depth+1)}};add(null,0);if(selected)await refresh()}
-$('spaceForm').onsubmit=act(async()=>{const space=await api('/v1/spaces','POST',{title:$('spaceTitle').value});selected=space;await loadSpaces();await showInvites(space);$('spaceForm').reset()});
-async function showInvites(space){const started=generation;connection=await api('/v1/connection');if(started!==generation||selected?.id!==space.id||!user)return;const box=$('invitations');box.replaceChildren(el('h2','邀请加入'));box.hidden=false;for(const group of space.groups){const row=el('div',undefined,'invite');row.append(el('h3',group.name||space.title));const query=new URLSearchParams({server:connection.origin,invitation:group.invitation});if(connection.fingerprint)query.set('fingerprint',connection.fingerprint);const link='autominutes://join?'+query;const input=el('input');input.value=link;input.readOnly=true;input.setAttribute('aria-label','邀请链接');row.append(input);row.append(button('复制邀请',()=>navigator.clipboard.writeText(link),'secondary'));const response=await fetch('/v1/invitation-qr',{method:'POST',credentials:'same-origin',headers:{'X-CSRF-Token':csrf,'Content-Type':'application/json'},body:JSON.stringify({link})});if(started!==generation||selected?.id!==space.id||!user)return;if(!response.ok)throw Error('二维码生成失败');const url=URL.createObjectURL(await response.blob());urls.push(url);const img=el('img');img.src=url;img.alt='使用手机扫码加入'+(group.name||space.title);row.append(img);box.append(row)}}
-async function audio(record,part,container,startMs=0){const response=await fetch(part.audioPath,{credentials:'same-origin'});if(!response.ok)throw Error('音频暂时无法读取');const url=URL.createObjectURL(await response.blob());urls.push(url);const player=el('audio');player.controls=true;player.src=url;player.onloadedmetadata=()=>{player.currentTime=startMs/1000};container.append(player);await player.play().catch(()=>{})}
-async function refresh(){if(!selected||refreshing)return;refreshing=true;try{const id=selected.id;const [overview,context]=await Promise.all([api(`/v1/spaces/${id}`),api(`/v1/spaces/${id}/context`)]);if(selected?.id!==id)return;
-$('selected').replaceChildren(el('h2',overview.title),el('p',overview.closed?'组已关闭':'接收本组原始音频；子组内容请从左侧选择。','muted'));
-$('selected').append(button('修改组名',async()=>{const title=prompt('组名',overview.title);if(!title?.trim())return;await api(`/v1/spaces/${id}`,'PATCH',{title});await loadSpaces()},'secondary'),button('创建子组',async()=>{const title=prompt('子组名称');if(!title?.trim())return;const group=await api('/v1/spaces','POST',{title,parentId:id});selected=group;await loadSpaces();await showInvites(group)},'secondary'),button('生成邀请二维码 / 链接',async()=>showInvites(await api(`/v1/spaces/${id}/invitations`,'POST')),'secondary'),button('删除组',async()=>{if(!confirm('删除此组及所有子组、服务器音频？手机本地音频保留，此操作无法撤销。'))return;await api(`/v1/spaces/${id}`,'DELETE');selected=null;clearMedia();$('selected').replaceChildren(el('p','组已删除'));$('captures').replaceChildren();$('members').replaceChildren();$('invitations').hidden=true;await loadSpaces()},'secondary'));
-$('members').replaceChildren();for(const group of overview.groups)for(const member of group.members){const card=el('article',undefined,'member');card.append(el('h3',member.deviceName),el('span',member.stale?'暂未在线':({recording:'正在录音',paused:'已暂停',uploading:'正在上传',finished:'已结束',idle:'已连接'}[member.reportedProgress.state]||'已加入'),'badge'));$('members').append(card)}
-if(!Array.from(document.querySelectorAll('#captures audio')).some(p=>!p.paused&&!p.ended)){$('captures').replaceChildren();for(const record of context.recordings.slice().reverse()){const card=el('article',undefined,'record');card.append(el('h3',record.title),el('span',record.status==='received'?'已收齐':'接收中','badge'),el('p',`${new Date(record.createdAt).toLocaleString()} · ${record.receivedParts.length} 段`,'muted'));for(const part of record.parts)card.append(button(`播放第 ${part.index+1} 段`,()=>audio(record,part,card),'secondary'));card.append(button('删除服务器录音',async()=>{if(!confirm('永久删除这份服务器录音？手机本地音频保留。'))return;await api(`/v1/spaces/${id}/captures/${record.id}`,'DELETE');await refresh()},'secondary'));$('captures').append(card)}if(!context.recordings.length)$('captures').append(el('p','尚未收到音频。'))}
-$('updated').textContent='更新于 '+new Date().toLocaleTimeString();}finally{refreshing=false}}
-$('refresh').onclick=act(loadSpaces);
-signedIn();api('/v1/auth/me').then(async data=>{useSession(data);if(incomingLegacy)$('legacyCredential').value=incomingLegacy;await loadSpaces()}).catch(error=>{if(user)message(error.message)});setInterval(()=>{if(user&&selected&&!document.hidden)refresh().catch(e=>message(e.message))},10000);
+if (legacyCredential && location.hash.includes('receiver=')) history.replaceState(null,'',location.pathname);
+const collapsed = new Set();
+let toastTimer, events, streamGroup, playback = null, modalCleanup = null;
+const dateTime = new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+function date(value){return value ? dateTime.format(new Date(value)) : '—';}
+function time(ms){const total=Math.max(0,Math.floor(ms/1000));return `${Math.floor(total/60).toString().padStart(2,'0')}:${(total%60).toString().padStart(2,'0')}`;}
+function node(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
+function notify(text,error=false){clearTimeout(toastTimer);$('status').textContent=text;$('status').classList.toggle('error',error);$('status').hidden=!text;toastTimer=setTimeout(()=>$('status').hidden=true,6000);}
+function action(fn){return async e=>{e?.preventDefault();try{await fn(e);}catch(error){notify(error.message,true);}};}
+function button(text,fn,cls='secondary'){const b=node('button',text,cls);b.type='button';b.onclick=action(fn);return b;}
+async function api(path,method='GET',body){
+  const generation=state.generation;
+  const response=await fetch(path,{method,credentials:'same-origin',headers:{...(method!=='GET'?{'X-CSRF-Token':state.csrf}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+  if(!response.ok){const value=await response.json().catch(()=>({}));if(response.status===401&&!path.startsWith('/v1/auth/')&&generation===state.generation)signOutLocal();throw Error(typeof value.detail==='string'?value.detail:`请求未完成（${response.status}），请稍后重试。`);}
+  return response.json();
+}
+function signedIn(){ $('login').hidden=!!state.user;$('workspace').hidden=!state.user;$('accountName').textContent=state.user?.username||''; }
+function signOutLocal(){state.generation++;state.user=null;state.csrf='';state.groups=[];state.records=[];state.recordId=null;closePlayer();stopEvents();$('spaces').replaceChildren();$('recordRows').replaceChildren();$('detail').hidden=true;$('workspace').classList.remove('has-detail');$('modal').close();signedIn();}
+function useSession(result){state.user=result.user;state.csrf=result.csrfToken;signedIn();}
+$('showPassword').onclick=()=>{const visible=$('password').type==='password';$('password').type=visible?'text':'password';$('showPassword').textContent=visible?'隐藏':'显示';};
+$('switchAuth').onclick=()=>{state.authMode=state.authMode==='login'?'register':'login';const register=state.authMode==='register';$('authTitle').textContent=register?'注册老师账号':'登录老师账号';$('authSubmit').textContent=register?'注册并进入工作台':'登录';$('authHint').textContent=register?'已有账号？':'还没有账号？';$('switchAuth').textContent=register?'返回登录':'注册老师账号';$('password').autocomplete=register?'new-password':'current-password';$('authError').textContent='';};
+$('loginForm').onsubmit=async e=>{
+  e.preventDefault();$('authError').textContent='';$('authSubmit').disabled=true;$('authSubmit').textContent=state.authMode==='login'?'正在登录…':'正在注册…';
+  try{const result=await api('/v1/auth/'+state.authMode,'POST',{username:$('username').value.trim(),password:$('password').value});state.generation++;useSession(result);$('password').value='';await loadGroups();}
+  catch(error){$('authError').textContent=error.message;$('password').focus();}
+  finally{$('authSubmit').disabled=false;$('authSubmit').textContent=state.authMode==='login'?'登录':'注册并进入工作台';}
+};
+function path(id){const result=[],seen=new Set();while(id&&!seen.has(id)){seen.add(id);const g=state.groups.find(g=>g.id===id);if(!g)break;result.unshift(g);id=g.parentId;}return result;}
+function groupPath(id){return path(id).map(g=>g.title).join(' / ');}
+function groupLink(id,tab='recordings',record=null){const p=new URLSearchParams();if(id)p.set('group',id);if(tab!=='recordings')p.set('tab',tab);if(record)p.set('record',record);return '#'+(p.toString()||'recent');}
+function navigate(id,tab='recordings',record=null){location.hash=groupLink(id,tab,record);if(location.hash===groupLink(state.groupId,state.tab,state.recordId))readRoute();}
+async function loadGroups(){const generation=state.generation;const data=await api('/v1/spaces');if(generation!==state.generation||!state.user)return;state.groups=data.spaces;renderTree();await readRoute();}
+function renderTree(){
+  const query=$('groupSearch').value.trim().toLowerCase();const tree=$('spaces');tree.replaceChildren();$('recent').classList.toggle('active',!state.groupId);
+  function add(parent,depth){for(const g of state.groups.filter(g=>(g.parentId||null)===parent)){
+    const matches=!query||groupPath(g.id).toLowerCase().includes(query)||state.groups.some(child=>path(child.id).some(p=>p.id===g.id)&&child.title.toLowerCase().includes(query));if(!matches)continue;
+    const row=node('div',undefined,'tree-row'+(state.groupId===g.id?' active':''));row.style.paddingLeft=`${depth*14}px`;
+    const children=state.groups.some(c=>c.parentId===g.id);const toggle=button(children?(collapsed.has(g.id)?'›':'⌄'):'',()=>{collapsed.has(g.id)?collapsed.delete(g.id):collapsed.add(g.id);renderTree();},'toggle');toggle.disabled=!children;toggle.setAttribute('aria-label',(collapsed.has(g.id)?'展开':'折叠')+g.title);if(children)toggle.setAttribute('aria-expanded',String(!collapsed.has(g.id)));row.append(toggle);
+    const link=node('a');link.href=groupLink(g.id);link.title=groupPath(g.id);if(state.groupId===g.id)link.setAttribute('aria-current','page');const icon=node('span',undefined,'folder');icon.setAttribute('aria-hidden','true');link.append(icon,node('span',g.title,'tree-title'));row.append(link);tree.append(row);if(!collapsed.has(g.id)||query)add(g.id,depth+1);
+  }}add(null,0);
+  if(!state.groups.length)tree.append(node('p','创建一个组，开始接收录音。','section-note'));
+  else if(!tree.childElementCount)tree.append(node('p','没有找到匹配的组。','section-note'));
+}
+async function readRoute(){
+  if(!state.user)return;const params=new URLSearchParams(location.hash.slice(1));const group=params.get('group');const tab=params.get('tab')||'recordings';const record=params.get('record');
+  const groupChanged=state.groupId!==group;state.groupId=state.groups.some(g=>g.id===group)?group:null;state.tab=['recordings','members','settings'].includes(tab)?tab:'recordings';if(!state.groupId)state.tab='recordings';
+  if(groupChanged){state.records=[];state.overview=null;state.generation++;closePlayer();$('detail').hidden=true;$('workspace').classList.remove('has-detail');}
+  if(state.recordId!==record){closePlayer();state.recordId=record;}
+  $('sidebar').classList.remove('open');renderTree();renderHeader();await refresh();
+}
+function renderHeader(){
+  const g=state.groups.find(g=>g.id===state.groupId);$('pageTitle').textContent=g?.title||'最近收到';$('breadcrumbs').replaceChildren();
+  if(g)path(g.id).forEach((p,i)=>{if(i)$('breadcrumbs').append(node('span','/'));const a=node('a',p.title);a.href=groupLink(p.id);$('breadcrumbs').append(a);});else $('breadcrumbs').append(node('span','全部组的录音'));
+  $('groupActions').hidden=!g;$('groupTabs').hidden=!g;$('childrenLabel').hidden=!g||!state.groups.some(child=>child.parentId===g.id);
+  for(const b of document.querySelectorAll('[data-tab]')){b.classList.toggle('active',b.dataset.tab===state.tab);b.setAttribute('aria-current',b.dataset.tab===state.tab?'page':'false');}
+  $('recordingsPanel').hidden=state.tab!=='recordings';$('membersPanel').hidden=state.tab!=='members';$('settingsPanel').hidden=state.tab!=='settings';
+  if(state.tab==='settings'&&g&&$('groupTitle').dataset.group!==g.id){$('groupTitle').value=g.title;$('groupTitle').dataset.group=g.id;}
+}
+async function refresh(){
+  if(!state.user)return;const generation=state.generation,id=state.groupId;
+  const endpoint=id?`/v1/spaces/${id}/context?includeChildren=${$('includeChildren').checked}`:'/v1/spaces/library/recordings';
+  const [context,overview]=await Promise.all([api(endpoint),id?api(`/v1/spaces/${id}`):Promise.resolve(null)]);
+  if(generation!==state.generation||id!==state.groupId||!state.user)return;
+  state.records=context.recordings;state.overview=overview;renderHeader();renderRecords();renderMembers();
+  $('pageSubtitle').textContent=overview?`${overview.groups.reduce((sum,g)=>sum+g.members.length,0)} 位成员`:'按时间查看各组的讨论记录';
+  $('updated').textContent='更新于 '+new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit'}).format(new Date());
+  if(state.recordId){const r=state.records.find(r=>r.id===state.recordId);if(r){if(playback?.record.id===r.id){playback.record=r;updatePlayer();if(playback.waiting&&playback.index+1<r.parts.length){playback.waiting=false;await loadAudioPart(playback.index+1,true);}}else openDetail(r);}else{closePlayer();state.recordId=null;$('detail').hidden=true;$('workspace').classList.remove('has-detail');}}
+  subscribe(state.recordId?state.records.find(r=>r.id===state.recordId)?.spaceId:state.groupId);
+}
+function ongoing(r){return r.liveUpload&&r.status!=='received'&&['recording','paused'].includes(r.liveState);}
+function renderRecords(){
+  const q=$('recordSearch').value.trim().toLowerCase(),days=$('dateFilter').value;const cutoff=new Date();if(days==='1')cutoff.setHours(0,0,0,0);else cutoff.setDate(cutoff.getDate()-Number(days));
+  const records=state.records.filter(r=>(r.title||'').toLowerCase().includes(q)&&(days==='all'||new Date(r.createdAt)>=cutoff)).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
+  $('recordRows').replaceChildren();
+  for(const r of records){const row=node('tr',undefined,'record-row'+(r.id===state.recordId?' selected':''));const name=node('td');const open=node('a',r.title,'record-title');open.href=groupLink(state.groupId,'recordings',r.id);name.append(open);if(ongoing(r))name.append(node('span','进行中','ongoing'));const source=node('td');source.append(node('span',r.deviceName||'上传设备'),node('span',groupPath(r.spaceId),'row-subtitle'));const actions=node('td');const more=button('⋯',()=>recordActions(r),'icon-button');more.setAttribute('aria-label',r.title+'的更多操作');actions.append(more);row.append(name,source,node('td',time(r.durationMs||0)),node('td',date(r.createdAt)),actions);$('recordRows').append(row);}
+  $('recordCount').textContent=`${records.length} 条录音`;$('emptyState').hidden=records.length>0;$('emptyState').replaceChildren();
+  if(!records.length){const empty=$('emptyState');empty.append(node('h2',state.records.length?'没有找到录音':'这里还没有录音'),node('p',state.records.length?'试试其他名称或日期范围。':state.groupId?'邀请成员加入后，录音会出现在这里。':'先创建一个组，再邀请成员上传讨论录音。'));if(!state.records.length)empty.append(button(state.groupId?'邀请加入':'创建第一个组',()=>state.groupId?showInvites():createGroup(null),'primary'));}
+}
+function renderMembers(){
+  $('members').replaceChildren();if(!state.overview)return;const members=state.overview.groups.flatMap(g=>g.members);for(const m of members){const row=node('div',undefined,'member-row');const info=node('div');info.append(node('strong',m.deviceName),node('p',m.lastSeen?'最近连接 '+date(m.lastSeen*1000):'尚未连接'));row.append(info,node('span',m.stale?'已加入':'在线','muted'));$('members').append(row);}if(!members.length)$('members').append(node('p','还没有成员加入。使用右上角的邀请按钮分享二维码或链接。','empty'));
+}
+function modal(title,content){if(modalCleanup){modalCleanup();modalCleanup=null;}$('modalContent').replaceChildren(node('h2',title));if(content)$('modalContent').append(content);if(!$('modal').open)$('modal').showModal();}
+$('modal').addEventListener('close',()=>{if(modalCleanup){modalCleanup();modalCleanup=null;}});
+function formError(form,error){let e=form.querySelector('.inline-error');if(!e){e=node('p',undefined,'inline-error');e.setAttribute('role','alert');form.append(e);}e.textContent=error;}
+function createGroup(parent){
+  const form=node('form'),label=node('label','组名称'),input=node('input');input.name='title';input.required=true;input.maxLength=160;input.placeholder=parent?'例如：第 1 小组…':'例如：实验室组会…';input.id='newGroupTitle';label.htmlFor=input.id;form.append(label,input);if(parent)form.append(node('p','创建在 '+groupPath(parent)+' 下'));const submit=node('button','创建组','primary full');form.append(submit);
+  form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{const result=await api('/v1/spaces','POST',{title:input.value.trim(),parentId:parent});$('modal').close();state.groups=(await api('/v1/spaces')).spaces;navigate(result.id);notify('组已创建');}catch(error){formError(form,error.message);}finally{submit.disabled=false;}};modal(parent?'新建子组':'新建组',form);input.focus();
+}
+async function confirmAction(title,description,label,fn){const wrap=node('div');wrap.append(node('p',description));const buttons=node('div',undefined,'modal-actions');const cancel=button('取消',()=>$('modal').close());const confirm=button(label,async()=>{confirm.disabled=true;try{await fn();$('modal').close();}catch(error){formError(wrap,error.message);}finally{confirm.disabled=false;}},'danger primary');buttons.append(cancel,confirm);wrap.append(buttons);modal(title,wrap);cancel.focus();}
+async function showInvites(){
+  const id=state.groupId,generation=state.generation;if(!id)return;const [space,connection]=await Promise.all([api(`/v1/spaces/${id}/invitations`),api('/v1/connection')]);if(id!==state.groupId||generation!==state.generation)return;
+  const wrap=node('div'),urls=[];wrap.append(node('p',groupPath(id)));for(const g of space.groups){if(g.name)wrap.append(node('h3',g.name));const params=new URLSearchParams({server:connection.origin,invitation:g.invitation});if(connection.fingerprint)params.set('fingerprint',connection.fingerprint);const link='autominutes://join?'+params;
+    const response=await fetch('/v1/invitation-qr',{method:'POST',headers:{'X-CSRF-Token':state.csrf,'Content-Type':'application/json'},body:JSON.stringify({link})});if(!response.ok)throw Error('二维码暂时无法生成，请稍后重试。');if(generation!==state.generation)return;const url=URL.createObjectURL(await response.blob());urls.push(url);const img=node('img',undefined,'invite-code');img.src=url;img.width=190;img.height=190;img.alt='扫码加入 '+(g.name||space.title);const input=node('input',undefined,'invite-link');input.value=link;input.readOnly=true;input.setAttribute('aria-label','组邀请链接');wrap.append(img,input,button('复制邀请链接',async()=>{try{await navigator.clipboard.writeText(link);notify('邀请链接已复制');}catch{input.select();notify('请复制已选中的邀请链接。');}},'primary full'));}
+  wrap.append(node('p','同一邀请可供多人加入。再次打开此窗口不会更换邀请。','small'));modal('邀请加入',wrap);modalCleanup=()=>urls.forEach(URL.revokeObjectURL);
+}
+function recordActions(r){const wrap=node('div',undefined,'menu-actions');wrap.append(button('查看录音',()=>{$('modal').close();navigate(state.groupId,'recordings',r.id);},'text-button'),button('下载原始音频',()=>download(r),'text-button'),button('删除服务器录音…',()=>confirmAction('删除这条录音？','服务器上的这份音频将永久删除，手机原始音频不受影响。','删除录音',async()=>{await api(`/v1/spaces/${r.spaceId}/captures/${r.id}`,'DELETE');if(state.recordId===r.id){state.recordId=null;closePlayer();history.replaceState(null,'',groupLink(state.groupId));$('detail').hidden=true;$('workspace').classList.remove('has-detail');}await refresh();notify('服务器录音已删除');}),'danger'));modal(r.title,wrap);}
+async function download(r){const single=r.parts.length===1&&r.status==='received';const response=await fetch(single?r.parts[0].audioPath:r.downloadPath,{credentials:'same-origin'});if(!response.ok)throw Error('音频暂时无法下载，请刷新后重试。');const url=URL.createObjectURL(await response.blob());const a=node('a');a.href=url;a.download=r.title.replace(/[\\/:*?"<>|]/g,'_')+(single?'.'+(r.parts[0].extension||'m4a'):'.zip');a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function closePlayer(){if(playback){playback.audio.pause();if(playback.url)URL.revokeObjectURL(playback.url);playback=null;}}
+function openDetail(r){
+  closePlayer();$('detail').hidden=false;$('workspace').classList.add('has-detail');const box=$('detailContent');box.replaceChildren(node('h3',r.title),node('p',groupPath(r.spaceId),'path'));
+  const audioBox=node('div',undefined,'audio-box'),audio=node('audio');audio.preload='metadata';const play=button('播放',async()=>{if(!playback)return;if(!audio.paused||playback.waiting){audio.pause();playback.waiting=false;updatePlayer();}else if(!audio.src||audio.ended){await loadAudioPart(0,true);}else{await audio.play();}},'primary');play.disabled=!r.parts.length;
+  const line=node('div',undefined,'audio-position'),position=node('span','00:00 / '+time(r.durationMs||0));line.append(play,position);const seek=node('input',undefined,'timeline');seek.type='range';seek.min='0';seek.max=String(r.durationMs||1);seek.step='100';seek.value='0';seek.setAttribute('aria-label','录音播放位置');seek.disabled=!r.parts.length;
+  const note=node('p',undefined,'small');audioBox.append(line,seek,note,audio);box.append(audioBox);const connection=node('p',undefined,'connection-note');connection.hidden=true;box.append(connection);
+  const dl=node('dl');for(const [label,value] of [['上传来源',r.deviceName||'上传设备'],['录制时间',date(r.createdAt)],['时长',time(r.durationMs||0)]])dl.append(node('dt',label),node('dd',value));box.append(dl);
+  const actions=node('div',undefined,'detail-actions');actions.append(button('下载原始音频',()=>download(playback?.record||r),'secondary full'),button('更多操作',()=>recordActions(playback?.record||r),'text-button'));box.append(actions,node('p','原始音频不做改写；多段录音按顺序打包下载。','download-note'));
+  playback={record:r,index:0,audio,url:null,play,position,seek,note,connection,waiting:false,serial:0};
+  audio.ontimeupdate=updatePlayer;audio.onplay=updatePlayer;audio.onpause=updatePlayer;audio.onerror=()=>{if(playback){playback.note.textContent='暂时无法播放，点击播放可重试。';audio.removeAttribute('src');playback.play.textContent='重试播放';}};
+  audio.onended=action(async()=>{if(!playback)return;if(playback.index+1<playback.record.parts.length)await loadAudioPart(playback.index+1,true);else{playback.waiting=playback.record.liveUpload&&playback.record.status!=='received';updatePlayer();}});
+  seek.onchange=action(async()=>{if(!playback)return;const ms=Number(seek.value);const index=playback.record.parts.findIndex(p=>ms>=p.startMs&&ms<p.startMs+p.durationMs);const i=index<0?Math.max(0,playback.record.parts.length-1):index;await loadAudioPart(i,true,Math.max(0,(ms-playback.record.parts[i].startMs)/1000));});updatePlayer();
+}
+async function loadAudioPart(index,autoplay,offset=0){
+  const p=playback;if(!p)return;const part=p.record.parts[index];if(!part)return;const serial=++p.serial;p.note.textContent='正在加载音频…';const response=await fetch(part.audioPath,{credentials:'same-origin'});if(!response.ok)throw Error('音频暂时无法读取，请刷新后重试。');const blob=await response.blob();if(playback!==p||serial!==p.serial)return;
+  p.audio.pause();if(p.url)URL.revokeObjectURL(p.url);p.url=URL.createObjectURL(blob);p.index=index;p.audio.src=p.url;p.audio.onloadedmetadata=()=>{if(playback!==p)return;p.audio.currentTime=Math.min(offset,Number.isFinite(p.audio.duration)?p.audio.duration:offset);if(autoplay)p.audio.play().catch(()=>{p.note.textContent='点击播放继续。';});};p.audio.load();p.note.textContent='';updatePlayer();
+}
+function updatePlayer(){const p=playback;if(!p)return;const r=p.record;if(r.status==='received')p.waiting=false;const part=r.parts[p.index],ms=(part?.startMs||0)+(p.audio.currentTime||0)*1000;p.position.textContent=time(ms)+' / '+time(r.durationMs||0);p.seek.max=String(r.durationMs||1);p.seek.value=String(ms);p.seek.disabled=!r.parts.length;p.play.disabled=!r.parts.length;p.play.textContent=(!p.audio.paused||p.waiting)?'暂停':'播放';
+  if(p.waiting)p.note.textContent='等待新的音频…';else if(ongoing(r))p.note.textContent='讨论进行中，可回听已收到的音频。';else if(!r.parts.length)p.note.textContent='还没有可播放的音频。';
+  const interrupted=r.liveUpload&&r.status!=='received'&&!r.liveState&&r.lastReceivedAt&&Date.now()-Date.parse(r.lastReceivedAt)>60000;p.connection.hidden=!interrupted;if(interrupted)p.connection.textContent='连接暂时中断，音频最后更新于 '+date(r.lastReceivedAt)+'。';
+}
+function stopEvents(){events?.close();events=null;streamGroup=null;}
+function subscribe(group){if(group===streamGroup)return;stopEvents();if(!group)return;streamGroup=group;events=new EventSource(`/v1/spaces/${group}/events`);let timer;for(const type of ['started','audio','completed','deleted'])events.addEventListener(type,()=>{clearTimeout(timer);timer=setTimeout(()=>refresh().catch(e=>notify(e.message,true)),200);});}
+$('closeDetail').onclick=()=>{closePlayer();navigate(state.groupId,state.tab);};
+$('createRoot').onclick=()=>createGroup(null);$('createChild').onclick=()=>createGroup(state.groupId);$('invite').onclick=action(showInvites);
+$('groupSearch').oninput=renderTree;$('recordSearch').oninput=renderRecords;$('dateFilter').onchange=renderRecords;$('includeChildren').onchange=action(refresh);$('refresh').onclick=action(async()=>{await refresh();notify('已刷新');});
+$('toggleNav').onclick=()=>$('sidebar').classList.toggle('open');
+for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>navigate(state.groupId,b.dataset.tab);
+$('renameForm').onsubmit=action(async()=>{const title=$('groupTitle').value.trim();if(!title)throw Error('请输入组名称。');await api(`/v1/spaces/${state.groupId}`,'PATCH',{title});await loadGroups();notify('组名称已保存');});
+$('deleteGroup').onclick=()=>confirmAction('删除这个组及子组？','所有子组及服务器音频将永久删除。手机上的原始音频保留。','删除组',async()=>{await api(`/v1/spaces/${state.groupId}`,'DELETE');state.groups=(await api('/v1/spaces')).spaces;navigate(null);notify('组已删除');});
+$('accountButton').onclick=()=>{
+  const wrap=node('div');wrap.append(node('p','当前账号：'+state.user.username));const form=node('form');for(const [name,label] of [['currentPassword','当前密码'],['newPassword','新密码'],['confirmPassword','确认新密码']]){const l=node('label',label),input=node('input');input.id=name;input.name=name;input.type='password';input.required=true;input.maxLength=128;if(name!=='currentPassword')input.minLength=10;input.autocomplete=name==='currentPassword'?'current-password':'new-password';l.htmlFor=name;form.append(l,input);}const submit=node('button','修改密码','primary');form.append(submit);form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{if(form.elements.newPassword.value!==form.elements.confirmPassword.value)throw Error('两次新密码不一致。');useSession(await api('/v1/auth/password','POST',{currentPassword:form.elements.currentPassword.value,newPassword:form.elements.newPassword.value}));form.reset();notify('密码已修改，其他设备已退出登录。');}catch(error){formError(form,error.message);}finally{submit.disabled=false;}};wrap.append(form);
+  const legacy=node('details',undefined,'modal-section');legacy.append(node('summary','导入旧版组'));const legacyForm=node('form'),label=node('label','旧版工作台链接或凭证'),input=node('input');input.type='password';input.name='credential';input.required=true;input.value=legacyCredential;label.append(input);legacyForm.append(node('p','仅升级用户需要操作。旧组将迁移到当前账号，学生邀请和音频保留。'),label,node('button','迁移到当前账号','secondary'));legacyForm.onsubmit=async e=>{e.preventDefault();try{let credential=input.value.trim();if(credential.includes('#receiver='))credential=new URL(credential).hash.slice('#receiver='.length);const result=await api('/v1/auth/claim-legacy','POST',{credential});input.value='';await loadGroups();notify(`已迁移 ${result.migratedGroups} 个组`);}catch(error){formError(legacyForm,error.message);}};legacy.append(legacyForm);wrap.append(legacy,button('退出登录',async()=>{await api('/v1/auth/logout','POST');signOutLocal();},'secondary full'));modal('账号设置',wrap);
+};
+window.addEventListener('hashchange',()=>readRoute().catch(e=>notify(e.message,true)));
+signedIn();api('/v1/auth/me').then(async result=>{useSession(result);await loadGroups();}).catch(error=>{if(state.user)notify(error.message,true);});
+setInterval(()=>{if(state.user&&!document.hidden)refresh().catch(e=>notify(e.message,true));},10000);
+
+$('rotateInvite').onclick=()=>confirmAction('更新邀请链接？','旧邀请链接将失效，已加入的成员不受影响。','更新邀请',async()=>{await api(`/v1/spaces/${state.groupId}/invitations`,'POST');notify('邀请已更新，请重新打开邀请窗口分享新链接。');});
+$('issueAgent').onclick=action(async()=>{const id=state.groupId;const result=await api(`/v1/spaces/${id}/agent-token`,'POST');const wrap=node('div');wrap.append(node('p','保存到 Agent 的私密配置中。此凭证只能访问当前组，不包含子组。'));const token=node('input');token.readOnly=true;token.value=result.agentToken;token.setAttribute('aria-label','Agent 凭证');wrap.append(token,button('复制凭证',async()=>{try{await navigator.clipboard.writeText(token.value);notify('凭证已复制');}catch{token.select();notify('请复制已选中的凭证。');}},'primary full'),node('p',`数据接口：/v1/spaces/${id}/context`),node('p',`增量事件：/v1/spaces/${id}/events`));modal('Agent 接入',wrap);});
+$('revokeAgents').onclick=()=>confirmAction('撤销 Agent 访问？','使用此组现有凭证的 Agent 将无法继续读取音频。','撤销凭证',async()=>{await api(`/v1/spaces/${state.groupId}/agent-tokens`,'DELETE');notify('此组的 Agent 凭证已撤销');});

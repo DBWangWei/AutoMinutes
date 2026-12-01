@@ -87,15 +87,23 @@ Minimum Android version is 8.0 (API 26). Runtime microphone and, on recent Andro
 
 ## Use
 
-1. Tap **Record**. Select **Multiple speakers** if another person joins; you can also change it after stopping.
-2. **Stop**, review audio/title, then **Save on phone**. Every new recording stays local.
-3. In **Recordings**, select the recordings you want and tap **Upload selected**. You can also open one recording and tap **Upload to Mac**. Selected uploads wait locally if the Mac is unreachable.
-4. Open **Recordings** to follow transfer/processing and open the transcript. **Cleaned** opens by default, and **Raw** remains available if cleanup fails.
-5. Tap a timestamp to hear its source audio. **Edit** corrects one paragraph; **More** contains speakers, history, regeneration, and storage/deletion actions.
-6. Correcting Raw marks Cleaned **Needs update**. Generate a new cleaned revision when desired; earlier edits remain in History.
-7. **Share** exports the selected raw or cleaned revision with optional timestamps and meeting speaker names.
+1. In **录音**, record or import audio. Ordinary recordings stay on the phone;
+   stop, review the title/audio and choose **保存在手机**.
+2. In **组**, scan a teacher's QR code or open/paste an invitation link. You may
+   belong to multiple groups; the list shows each membership and its group path.
+3. Select local recordings or open a recording and choose **选择组并上传**.
+   Choose a target for this upload; there is no global active destination.
+4. For live delivery, choose **开始录音 → 选择组，边录边传**, then select a group.
+   Finalized original chunks upload approximately every 30 seconds. Recording
+   continues locally offline and resumes delivery when connectivity returns.
+5. In **上传**, inspect your upload history, retry a failed transfer, or withdraw
+   a server copy. Withdrawal preserves local audio; local deletion is separate.
+6. Teachers use the group tree, recording table and playback detail pane to
+   browse audio. Normal recordings have no submission/completeness badge. An
+   ongoing live capture shows **进行中**; interruption details appear in the player.
 
-If phone and Mac edits conflict, both revisions remain available. Choose **Keep local edits** to submit the phone's edits against the newer Mac base, or **Use Mac version** to select the Mac revision; local historical text remains preserved.
+Speaker separation, transcription and downstream analysis are server/Agent
+responsibilities and are not part of the mobile intake flow.
 
 ## Development
 
@@ -105,22 +113,21 @@ It accepts local recordings and retains timestamped transcripts and stage report
 
 [Design](docs/plans/2026-11-04-autominutes-design.md) · [API](docs/api.md) · [Implementation plan](docs/plans/2026-11-04-autominutes-implementation.md) · [Domain glossary](CONTEXT.md)
 
-Server tests inject explicit fake AI providers, with separate real FFmpeg/TLS plumbing checks. They never represent successful speech recognition or cleanup inference. Installation does not silently download model weights or send meeting content to cloud services. Browser automation was not used.
+Server tests inject explicit fake AI providers, with separate real FFmpeg/TLS plumbing checks. They never represent successful speech recognition or cleanup inference. Installation does not silently download model weights or send meeting content to cloud services. The intake redesign has also been exercised through browser automation and an Android emulator.
 
 ### Group intake and teacher dashboard
 
 The receiver web page now manages nested groups: create a root group, create
 subgroups (for example course → class session → discussion group), rename groups,
 generate reusable invitation links / QR codes, inspect member activity, play audio,
-and delete recordings or an entire group subtree. Child-group contents are shown
-by selecting that child in the tree. Automatic analysis is not part of this UI.
+and delete recordings or an entire group subtree. Select a child in the tree or include child-group recordings from its parent. Automatic analysis is not part of this UI.
 
 On Android, **组** keeps multiple encrypted membership credentials. The recording
 screen and local recording list/detail have a destination selector. Live capture
 freezes its destination at start; manual uploads freeze it when submitted. Joining
 again on the same installation reuses an existing membership when available.
-The group page queries server membership status and the student's own upload
-history, including recordings whose local copy was deleted.
+The group page queries membership status. The separate **上传** page shows the
+student's own upload history, including recordings whose local copy was deleted.
 
 **撤销 / 删除上传** deletes the server copy and retains the phone's original audio.
 Offline deletion uses a persistent retry queue. Finish an active recording before
@@ -155,4 +162,4 @@ python -m autominutes.accounts TEACHER_USERNAME --data-dir /path/to/receiver-dat
 This resets the password and revokes that teacher's sessions without changing
 ownership or recordings. Email verification/reset, billing, storage quotas and
 cross-device student accounts are not implemented. Back up the database together
-with original audio and TLS material. Public deployment requires HTTPS.
+with original audio, the `invitation-key` file and TLS material. Public deployment requires HTTPS.

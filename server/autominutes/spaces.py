@@ -3,6 +3,8 @@ import hashlib
 import json
 import secrets
 import time
+import os
+from cryptography.fernet import Fernet
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -39,6 +41,7 @@ class DiscussionInput(Model):
 
 
 class HeartbeatInput(Model):
+    captureId: UUID | None = None
     state: str = Field(pattern=r"^(idle|recording|paused|uploading|finished)$")
     recordedMs: int = Field(ge=0, le=7203000)
 
@@ -46,6 +49,7 @@ class HeartbeatInput(Model):
 def install_spaces(app, store, owner_credential):
     with store.lock, store.db:
         store.db.executescript('''
+        CREATE TABLE IF NOT EXISTS group_invites(hash TEXT PRIMARY KEY, group_id TEXT NOT NULL, encrypted TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS group_parents(id TEXT PRIMARY KEY, parent_id TEXT);
         CREATE TABLE IF NOT EXISTS deleted_spaces(id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS spaces(id TEXT PRIMARY KEY, owner TEXT NOT NULL,
@@ -58,6 +62,12 @@ def install_spaces(app, store, owner_credential):
         CREATE TABLE IF NOT EXISTS space_members(token TEXT PRIMARY KEY, id TEXT UNIQUE NOT NULL,
           group_id TEXT NOT NULL, device TEXT NOT NULL, heartbeat REAL, progress TEXT);
         ''')
+    with store.lock:
+        key_path=store.directory/"invitation-key"
+        if not key_path.exists():
+            fd=os.open(key_path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+            with os.fdopen(fd,"wb") as output: output.write(Fernet.generate_key())
+        cipher=Fernet(key_path.read_bytes())
     router = APIRouter(prefix="/v1/spaces")
     bearer = HTTPBearer(auto_error=False)
 
@@ -109,7 +119,7 @@ def install_spaces(app, store, owner_credential):
     def join(value: JoinInput):
         with store.lock, store.db:
             group = store.db.execute('''SELECT g.*, c.title, c.closed FROM space_groups g
-              JOIN spaces c ON c.id=g.space_id WHERE invitation=?''', (hashed(value.invitation),)).fetchone()
+              JOIN spaces c ON c.id=g.space_id WHERE invitation=? OR g.id IN (SELECT group_id FROM group_invites WHERE hash=?)''', (hashed(value.invitation),hashed(value.invitation))).fetchone()
             if not group or group["closed"]:
                 raise HTTPException(401, "Invitation is invalid or space is closed")
             token, mid = secrets.token_urlsafe(40), str(uuid4())
@@ -135,14 +145,14 @@ def install_spaces(app, store, owner_credential):
     @router.get("/membership")
     def membership(current=Depends(member_identity)):
         with store.lock:
-            row=store.db.execute("SELECT s.id,s.title,g.name FROM space_groups g JOIN spaces s ON s.id=g.space_id WHERE g.id=?",(current["group_id"],)).fetchone()
+            row=store.db.execute("SELECT s.id,s.title,g.name,t.username FROM space_groups g JOIN spaces s ON s.id=g.space_id LEFT JOIN teachers t ON s.owner='user:'||t.id WHERE g.id=?",(current["group_id"],)).fetchone()
             titles=[row["title"]]; sid=row["id"]
             while True:
                 parent=store.db.execute("SELECT s.id,s.title FROM group_parents p JOIN spaces s ON s.id=p.parent_id WHERE p.id=?",(sid,)).fetchone()
                 if not parent: break
                 titles.insert(0,parent["title"]); sid=parent["id"]
             if row["name"]: titles.append(row["name"])
-            return {"memberId":current["id"],"spaceId":row["id"],"path":" / ".join(titles),"status":"deleted" if current["deleted"] else "closed" if current["closed"] else "joined"}
+            return {"memberId":current["id"],"spaceId":row["id"],"path":" / ".join(titles),"teacherName":row["username"],"status":"deleted" if current["deleted"] else "closed" if current["closed"] else "joined"}
 
     @router.patch("/{space_id}")
     def rename(space_id: UUID, value: RenameInput, owner=Depends(owner_credential)):
@@ -208,6 +218,21 @@ def install_spaces(app, store, owner_credential):
             return {"discussions": [dict(row) for row in store.db.execute(
                 "SELECT * FROM discussions WHERE space_id=? ORDER BY created DESC", (str(space_id),)).fetchall()]}
 
+    @router.get("/{space_id}/invitations")
+    def current_invitations(space_id: UUID, owner=Depends(owner_credential)):
+        with store.lock,store.db:
+            space=owned(space_id,owner)
+            if space['closed']: raise HTTPException(409,'Group is closed')
+            groups=[]
+            for row in store.db.execute('SELECT id,name FROM space_groups WHERE space_id=?',(str(space_id),)).fetchall():
+                stored=store.db.execute('SELECT encrypted FROM group_invites WHERE group_id=?',(row['id'],)).fetchone()
+                if stored: invitation=cipher.decrypt(stored[0].encode()).decode()
+                else:
+                    invitation=secrets.token_urlsafe(32)
+                    store.db.execute('INSERT INTO group_invites VALUES(?,?,?)',(hashed(invitation),row['id'],cipher.encrypt(invitation.encode()).decode()))
+                groups.append({'id':row['id'],'name':row['name'] or None,'invitation':invitation})
+            return {'id':str(space_id),'title':space['title'],'groups':groups}
+
     @router.post("/{space_id}/invitations")
     def rotate_invitations(space_id: UUID, discussionId: UUID | None = None, owner=Depends(owner_credential)):
         with store.lock, store.db:
@@ -220,6 +245,8 @@ def install_spaces(app, store, owner_credential):
             for row in store.db.execute("SELECT id,name FROM space_groups WHERE space_id=?",(str(space_id),)).fetchall():
                 invitation=secrets.token_urlsafe(32)
                 store.db.execute("UPDATE space_groups SET invitation=? WHERE id=?",(hashed(invitation),row["id"]))
+                store.db.execute("DELETE FROM group_invites WHERE group_id=?",(row["id"],))
+                store.db.execute("INSERT INTO group_invites VALUES(?,?,?)",(hashed(invitation),row["id"],cipher.encrypt(invitation.encode()).decode()))
                 if discussionId:
                     store.db.execute("INSERT INTO invitation_discussions VALUES(?,?)",(hashed(invitation),str(discussionId)))
                 groups.append({"id":row["id"],"name":row["name"] or None,"invitation":invitation})

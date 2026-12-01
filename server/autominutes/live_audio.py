@@ -3,13 +3,17 @@ import json
 import os
 import tempfile
 import shutil
+import asyncio
+import time
+import io
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 from typing import Literal
 
-from fastapi import Depends, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi import Depends, HTTPException, Request, Query
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import Field, field_validator
 
 from .models import Model, Part, MAX_AUDIO_BYTES, MAX_DURATION_MS
@@ -22,6 +26,7 @@ class CaptureInput(Model):
     title: str = Field(min_length=1, max_length=300)
     createdAt: datetime
     discussionId: UUID | None = None
+    liveUpload: bool = False
 
     @field_validator('createdAt')
     @classmethod
@@ -34,16 +39,30 @@ class CaptureInput(Model):
 class CapturePart(Part):
     extension: Literal["m4a", "mp4", "mp3", "wav", "ogg", "flac", "aac", "webm"] = "m4a"
     durationMs: int = Field(gt=0, le=MAX_DURATION_MS)
+    recordedAt: datetime | None = None
+
+    @field_validator("recordedAt")
+    @classmethod
+    def recording_timezone(cls, value):
+        if value is not None and value.tzinfo is None:
+            raise ValueError("recordedAt must include timezone")
+        return value
 
 
 class FinishInput(Model):
     partCount: int = Field(ge=1, le=2000)
 
 
+def capture_event(store, value, kind, index=None):
+    store.db.execute('INSERT INTO capture_events(space_id,capture_id,kind,part_index,created) VALUES(?,?,?,?,?)',
+                     (value.get('spaceId',''),value['id'],kind,index,now()))
+
+
 def erase_capture(store, cid):
     row=store.db.execute("SELECT data FROM captures WHERE id=?",(str(cid),)).fetchone()
     if not row: return
     value=json.loads(row[0]); value.update(status="deleted",parts=[],receivedParts=[],deletedAt=now())
+    capture_event(store,value,"deleted")
     store.db.execute("UPDATE captures SET data=? WHERE id=?",(json.dumps(value),str(cid)))
     store.db.execute("DELETE FROM capture_feedback WHERE capture_id=?",(str(cid),))
     shutil.rmtree(store.directory / "captures" / str(UUID(str(cid))),ignore_errors=True)
@@ -52,6 +71,11 @@ def erase_capture(store, cid):
 def install_live_audio(router, store, member, owner_credential, owned):
     with store.lock, store.db:
         store.db.execute('CREATE TABLE IF NOT EXISTS captures(id TEXT PRIMARY KEY, member_id TEXT NOT NULL, space_id TEXT NOT NULL, data TEXT NOT NULL)')
+
+    with store.lock, store.db:
+        store.db.executescript('''CREATE TABLE IF NOT EXISTS capture_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,
+          space_id TEXT NOT NULL,capture_id TEXT NOT NULL,kind TEXT NOT NULL,part_index INTEGER,created TEXT NOT NULL);
+          CREATE INDEX IF NOT EXISTS capture_event_space ON capture_events(space_id,seq);''')
 
     reader, read_owned = install_agent_context(router, store, owner_credential, owned)
 
@@ -83,7 +107,7 @@ def install_live_audio(router, store, member, owner_credential, owned):
             if row and row[0]!=current['id']: raise HTTPException(404,'Recording not found')
             if not row:
                 space=store.db.execute('SELECT space_id FROM space_groups WHERE id=?',(current['group_id'],)).fetchone()[0]
-                value=dict(id=str(capture_id),title='已撤销上传',createdAt=now(),status='deleted',parts=[],receivedParts=[])
+                value=dict(id=str(capture_id),title='已撤销上传',createdAt=now(),status='deleted',parts=[],receivedParts=[],spaceId=space)
                 store.db.execute('INSERT INTO captures VALUES(?,?,?,?)',(str(capture_id),current['id'],space,json.dumps(value)))
             erase_capture(store,capture_id)
             return {'deleted':True}
@@ -104,7 +128,7 @@ def install_live_audio(router, store, member, owner_credential, owned):
             existing = store.db.execute('SELECT member_id FROM captures WHERE id=?', (str(value.id),)).fetchone()
             if existing:
                 recording = get(value.id, current['id'])
-                if any(recording[k] != v for k, v in metadata.items()):
+                if any(recording.get(k,False if k=='liveUpload' else None) != v for k, v in metadata.items()):
                     raise HTTPException(409, 'Recording metadata differs')
                 return recording
             group_closed=store.db.execute('SELECT s.closed FROM spaces s JOIN space_groups g ON g.space_id=s.id WHERE g.id=?',(current['group_id'],)).fetchone()[0]
@@ -113,8 +137,9 @@ def install_live_audio(router, store, member, owner_credential, owned):
             space = store.db.execute('SELECT space_id FROM space_groups WHERE id=?', (current['group_id'],)).fetchone()[0]
             if value.discussionId and not store.db.execute('SELECT 1 FROM discussions WHERE id=? AND space_id=?', (str(value.discussionId), space)).fetchone():
                 raise HTTPException(404, 'Discussion not found in this space')
-            recording = dict(metadata, memberId=current['id'], spaceId=space, groupId=current['group_id'], parts=[], receivedParts=[], status='uploading', receivedAt=None)
+            recording = dict(metadata, memberId=current['id'], spaceId=space, groupId=current['group_id'], parts=[], receivedParts=[], status='uploading', receivedAt=None, lastReceivedAt=None)
             store.db.execute('INSERT INTO captures VALUES(?,?,?,?)', (str(value.id), current['id'], space, json.dumps(recording)))
+            capture_event(store,recording,'started')
             return recording
 
     @router.get('/captures/{capture_id}')
@@ -124,7 +149,7 @@ def install_live_audio(router, store, member, owner_credential, owned):
 
     @router.post('/captures/{capture_id}/parts')
     def append(capture_id: UUID, value: CapturePart, current=Depends(member)):
-        part = value.model_dump()
+        part = value.model_dump(mode="json",exclude_none=True)
         with store.lock, store.db:
             recording = get(capture_id, current['id'])
             parts = recording['parts']
@@ -168,6 +193,10 @@ def install_live_audio(router, store, member, owner_credential, owned):
                     os.fsync(dirfd)
                 finally:
                     os.close(dirfd)
+                if index not in recording['receivedParts']:
+                    recording['lastReceivedAt']=now()
+                    recording.setdefault('partReceivedAt',{})[str(index)]=recording['lastReceivedAt']
+                    capture_event(store,recording,'audio',index)
                 recording['receivedParts'] = sorted(set(recording['receivedParts']) | {index})
                 save(recording)
                 return recording
@@ -184,6 +213,7 @@ def install_live_audio(router, store, member, owner_credential, owned):
                 path = directory(capture_id) / f"part-{part['index']:04d}.{part.get('extension', 'm4a')}"
                 if not path.is_file() or path.stat().st_size != part['sizeBytes'] or digest(path) != part['sha256']:
                     raise HTTPException(409, 'Audio incomplete or damaged; resend part')
+            if recording['status']!='received': capture_event(store,recording,'completed')
             recording['status'] = 'received'
             recording['receivedAt'] = recording['receivedAt'] or now()
             save(recording)
@@ -194,6 +224,67 @@ def install_live_audio(router, store, member, owner_credential, owned):
         with store.lock:
             owned(space_id, owner)
             return {'captures': [json.loads(row[0]) for row in store.db.execute("SELECT data FROM captures WHERE space_id=? AND json_extract(data,'$.status')!='deleted'", (str(space_id),)).fetchall()]}
+
+    @router.get('/{space_id}/events')
+    async def events(space_id: UUID, request: Request, after: int = Query(0, ge=0), follow: bool = True, principal=Depends(reader)):
+        """Durable cursor stream: fetch history via context, then subscribe after eventCursor."""
+        try: cursor=max(after,int(request.headers.get('last-event-id','0')))
+        except ValueError: raise HTTPException(422,'Invalid event cursor')
+        with store.lock: read_owned(space_id,principal)
+        async def stream():
+            nonlocal cursor
+            deadline=time.monotonic()+25
+            while True:
+                if await request.is_disconnected(): return
+                with store.lock:
+                    try: read_owned(space_id,principal)
+                    except HTTPException: return
+                    rows=store.db.execute('SELECT * FROM capture_events WHERE space_id=? AND seq>? ORDER BY seq LIMIT 100',
+                                          (str(space_id),cursor)).fetchall()
+                    messages=[]
+                    for row in rows:
+                        value=dict(row);cursor=row['seq']
+                        # Never expose an audio location for a subsequently withdrawn capture.
+                        record=store.db.execute('SELECT data FROM captures WHERE id=?',(row['capture_id'],)).fetchone()
+                        record=json.loads(record[0]) if record else {}
+                        value['available']=record.get('status')!='deleted'
+                        if row['kind']=='audio' and value['available']:
+                            part=record['parts'][row['part_index']]
+                            value.update(part=part,receivedAt=record.get('partReceivedAt',{}).get(str(row['part_index'])),
+                                         audioPath=f"/v1/spaces/{space_id}/captures/{row['capture_id']}/parts/{row['part_index']}/audio")
+                        messages.append(f"id: {cursor}\nevent: {row['kind']}\ndata: {json.dumps(value)}\n\n")
+                for message in messages: yield message
+                if len(rows)==100: continue
+                if not follow or time.monotonic()>=deadline: return
+                if not messages: yield ': keepalive\n\n'
+                await asyncio.sleep(1)
+        return StreamingResponse(stream(),media_type='text/event-stream',headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+
+    @router.get('/{space_id}/captures/{capture_id}/download')
+    def download(space_id: UUID,capture_id: UUID,principal=Depends(reader)):
+        with store.lock:
+            read_owned(space_id,principal)
+            recording=get(capture_id)
+            if recording['spaceId']!=str(space_id): raise HTTPException(404,'Recording not found')
+            if not recording['receivedParts']: raise HTTPException(409,'No audio available yet')
+            # Disk-backed zip avoids buffering a long recording in RAM and keeps originals intact.
+            output=tempfile.TemporaryFile()
+            try:
+                with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_STORED) as archive:
+                    for index in recording['receivedParts']:
+                        part=recording['parts'][index]
+                        path=directory(capture_id)/f"part-{index:04d}.{part.get('extension','m4a')}"
+                        if not path.is_file(): raise HTTPException(409,'Audio part missing')
+                        archive.write(path,path.name)
+                    archive.writestr('manifest.json',json.dumps(recording,ensure_ascii=False,indent=2))
+                output.seek(0)
+            except BaseException:
+                output.close(); raise
+        def chunks():
+            try:
+                while data:=output.read(65536): yield data
+            finally: output.close()
+        return StreamingResponse(chunks(),media_type='application/zip',headers={'Content-Disposition':f'attachment; filename="recording-{capture_id}.zip"'})
 
     @router.get('/{space_id}/captures/{capture_id}/parts/{index}/audio')
     def audio(space_id: UUID, capture_id: UUID, index: int, principal=Depends(reader)):

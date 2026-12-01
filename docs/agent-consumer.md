@@ -47,3 +47,32 @@ cache behavior, publication idempotency and corrupt-download rejection. Real
 end-to-end model analysis has not been verified here: no analysis endpoint/model
 credentials were supplied. Existing local audio-transcription tests are separate
 from this new consumer's analysis path.
+
+
+## Incremental intake (context schema 2)
+
+Live mode uses AAC/M4A chunks of approximately 30 seconds (180 kB at the
+requested 48 kbps; the exact duration depends on the device encoder). Finished
+chunks are available before the recording is completed. The phone retains
+originals and retries interrupted transfers. This is chunked delivery, not a
+sample-by-sample audio stream; any ASR processing adds its own latency.
+
+1. Read `/v1/spaces/{spaceId}/context` and persist `eventCursor`.
+2. Subscribe to `/v1/spaces/{spaceId}/events?after={eventCursor}` using the same
+   scoped Bearer credential. The SSE connection ends after about 25 seconds;
+   reconnect with the last event ID (`Last-Event-ID` or `after`).
+3. On `audio`, download `audioPath` and verify the part's size and SHA-256.
+   Events include `part`, its optional `recordedAt`, and server `receivedAt`.
+   Retry uploads do not produce duplicate audio events. Consumers should still
+   deduplicate by event ID because reconnections can replay events.
+4. `completed` means the sender finalized this recording. `deleted` means it
+   was withdrawn; stop processing it and apply the consumer's deletion policy.
+   Historical events for deleted captures omit audio paths and set
+   `available=false`. API deletion cannot erase copies already downloaded by
+   an independent consumer.
+
+`follow=false` returns the current event backlog and closes immediately.
+`/v1/spaces/{spaceId}/captures/{captureId}/download` returns an archive containing
+received original chunks and a manifest, including during live capture.
+Teacher sessions can request `context?includeChildren=true`; Agent credentials
+remain limited to exactly one group. No ASR provider is required for intake.
