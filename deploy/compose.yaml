@@ -4,6 +4,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     environment:
+      AUTOMINUTES_ALLOW_REGISTRATION: ${AUTOMINUTES_ALLOW_REGISTRATION:-true}
       AUTOMINUTES_PUBLIC_URL: https://${AUTOMINUTES_DOMAIN:?Set AUTOMINUTES_DOMAIN in .env}
     volumes:
       - recordings:/data

@@ -7,9 +7,9 @@ recording. Transcription, speaker separation and interpretation belong downstrea
 
 ## Current development version
 
-- Chinese capture/library/connection UI; background capture, pause/resume and
+- Chinese capture/library/groups UI; background capture, pause/resume and
   recovery of playable segments. Ordinary recordings stay local until selected.
-- Receiving spaces with optional groups, reusable/rotatable invitation links and
+- Nested teacher-owned groups, reusable/rotatable invitation links and
   QR codes. Public HTTPS uses platform trust; local receivers use certificate pins.
 - Opt-in live upload, immutable part manifests, size/SHA-256 verification and
   receipt independent of AI processing. Selected space credentials are frozen per
@@ -17,9 +17,9 @@ recording. Transcription, speaker separation and interpretation belong downstrea
 - Local playback with pause/seek, local-only rename, original-part export and
   local-first audio import (64 MiB per imported file, up to two hours, supported
   device codecs). Non-M4A imports currently require a receiving space for upload.
-- Receiver dashboard for spaces, invitations, member freshness, arrived audio,
-  history and evidence-linked Agent feedback. Stable receiver identity survives
-  server/browser restarts via the private CLI dashboard link.
+- Teacher accounts with username/password registration and login. Each teacher
+  manages their own nested groups, invitations, member activity and original audio.
+  Student upload history and withdrawal preserve phone originals.
 - Space-scoped Agent credentials and JSON context including original-audio URLs,
   part offsets, hashes and feedback citations. Agent feedback is producer-supplied;
   the service does not invent summaries or student confusion.
@@ -30,8 +30,8 @@ configured in this workspace.
 
 **Still in development:** full playback/device validation and
 verification on a real public host. Existing local Whisper/Ollama processing
-APIs remain available for legacy entries; they are not automatically run on the
-new space captures. Doubao ASR credentials are not required for audio delivery.
+APIs remain available before account migration; once a teacher account exists,
+legacy direct pairing/shared-entry APIs are disabled. Group audio is never processed automatically. Doubao ASR credentials are not required for audio delivery.
 See [implementation checklist](docs/classroom-plan.md), [API](docs/api.md),
 [design](docs/design.md), [deployment](docs/deployment.md) and [validation](docs/validation.md).
 
@@ -44,11 +44,17 @@ python3 -m venv .venv
 .venv/bin/python -m autominutes --receive-only --advertise-host YOUR_LAN_IP
 ```
 
-Open the private **Receiver dashboard** link printed by the CLI. Create a space
-(with or without groups) and share its invitation QR with participants. The
-receiver-token file in the private data directory preserves receiver identity;
-keep that file with your database backups and do not share the dashboard link.
-Phone invitations are different from receiver credentials.
+Open the **Teacher dashboard** URL printed by the CLI, register a teacher account,
+and sign in. Create groups/subgroups and share their invitation links or QR codes
+with students. Each teacher only sees their own groups and audio. No receiver key
+is required for normal registration or login.
+
+Upgrading an existing installation: after registering, open **账号设置 → 导入旧版组**
+and provide the old dashboard link or the existing `receiver-token` file contents.
+Only groups owned by that credential are moved to the signed-in account. Student
+memberships, invitations and audio remain intact; another teacher cannot claim
+those groups again. Legacy directly paired audio files remain on disk; this group
+migration does not convert the old shared-entry library into group recordings.
 
 For local testing, phone and receiver must be mutually reachable; some campus
 Wi-Fi networks isolate clients. Public deployments need a reachable HTTPS origin
@@ -129,3 +135,24 @@ or clearing application data loses access to that installation's upload history;
 the teacher can still manage those recordings. Update both server and APK together.
 Existing recordings and legacy space APIs are retained; database additions are
 applied automatically when the server starts.
+
+### Teacher account operations
+
+Passwords use salted scrypt hashes; browser sessions use HttpOnly cookies, expire
+after seven days and require CSRF validation for writes. HTTPS deployments use
+Secure cookies. Logout revokes a session; changing the password revokes all prior
+sessions. No teacher password or session token is stored in browser localStorage.
+Registration and authentication attempts are rate-limited. Set
+`AUTOMINUTES_ALLOW_REGISTRATION=false` to close self-registration after onboarding.
+
+For a forgotten password, the server operator can run this locally (passwords are
+entered through hidden prompts, never command-line arguments):
+
+```sh
+python -m autominutes.accounts TEACHER_USERNAME --data-dir /path/to/receiver-data
+```
+
+This resets the password and revokes that teacher's sessions without changing
+ownership or recordings. Email verification/reset, billing, storage quotas and
+cross-device student accounts are not implemented. Back up the database together
+with original audio and TLS material. Public deployment requires HTTPS.

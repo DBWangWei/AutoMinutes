@@ -17,13 +17,13 @@ on the internal Compose network and is not published to the host.
 cp deploy/.env.example deploy/.env
 # Edit AUTOMINUTES_DOMAIN in deploy/.env.
 docker compose --env-file deploy/.env -f deploy/compose.yaml up --build -d
-# This output contains a private receiver login link. Keep it private.
+# Logs show the teacher dashboard URL.
 docker compose --env-file deploy/.env -f deploy/compose.yaml logs receiver
 ```
 
-Caddy obtains/renews a trusted certificate. Open the private Receiver dashboard
-link from the logs. Create a space, leave groups blank for general meetings or
-supply one name per classroom group, and show the invitation QR. Install the
+Caddy obtains/renews a trusted certificate. Open the teacher dashboard URL,
+register an account, and sign in. Create groups/subgroups and show their invitation
+QR codes. Each teacher has a separate group and audio library. Install the
 Android app before opening its `autominutes://join` link. Public invitations omit
 certificate fingerprints and Android validates the hostname and trusted chain.
 
@@ -32,18 +32,20 @@ readiness only; also test the public HTTPS URL and a phone upload before class.
 This configuration is supplied but has not been deployed to a real public host
 in this workspace. No cloud account or domain has been configured here.
 
-The named `recordings` volume includes original audio, database, and private
-`receiver-token`. Back up the entire volume consistently (stop the receiver for a
-filesystem copy); retain ownership and permissions. The receiver-token preserves
-access to existing spaces when opening a new browser session. Do not share the
-receiver link with students; share space invitations instead. Restarting the
-service preserves existing student and Agent credentials.
+The named `recordings` volume includes original audio, account/password hashes,
+sessions and group memberships. Back up the entire volume consistently (stop the
+receiver for a filesystem copy); retain ownership and permissions. Teachers sign
+in with their own accounts, while students use group invitations. Restarting the
+service preserves accounts, unexpired sessions, student and Agent credentials.
+Set `AUTOMINUTES_ALLOW_REGISTRATION=false` in deploy/.env to close registration.
+For password recovery, use the local operator command in the root README.
+Existing receiver-token files are retained only for one-time legacy group claims.
 
 ## Local Mac testing
 
 Run `python -m autominutes --receive-only --advertise-host <Mac-LAN-IP>` inside the
-server environment. The CLI prints a private dashboard link and a legacy pairing
-link. Use the dashboard to create receiving-space invitations. Local invitations
+server environment. The CLI prints the dashboard URL. Register or sign in to create group invitations.
+Legacy direct pairing is disabled once teacher accounts exist. Local invitations
 pin the receiver certificate, while the desktop browser may require trusting the
 local certificate. Keep the same data directory to preserve the certificate and
 receiver identity. If the Mac changes address, regenerate invitations after
@@ -54,7 +56,7 @@ A stable domain avoids this inconvenience.
 
 Receive-only deployment requires no Whisper, diarization, or LLM models. Uploaded
 bytes are stored and acknowledged independently of processing. Create a scoped
-Agent credential in the dashboard and use `/v1/spaces/{id}/context` to read ordered
+Agent credential using the authenticated API and use `/v1/spaces/{id}/context` to read ordered
 original audio and submit evidence-linked feedback (see `api.md`). The current
 framework does not automatically produce analysis without a configured consumer.
 

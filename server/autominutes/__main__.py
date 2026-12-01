@@ -36,14 +36,15 @@ def main():
     host = args.advertise_host or lan_host()
     app.state.connection = {"origin": f"https://{host}:{args.port}", "fingerprint": fingerprint}
     uri = pairing_uri(host, args.port, fingerprint, app.state.pairing_code)
-    print("\nAutoMinutes: start the Android app and paste this pairing link, or open it using your phone's QR camera.")
-    print("Pairing link can be used by multiple phones, repeatedly, for 10 minutes. Restart this command to replace it.")
-    if not args.http:
+    print("\nAutoMinutes: register or sign in on the teacher dashboard, then invite students to a group.")
+    if not args.http and not app.state.accounts.enabled():
+        print("Legacy direct pairing (optional, disabled after teacher accounts are created):")
         print(uri, flush=True)
-    receiver = app.state.service.receiver_token()
+    app.state.service.receiver_token()
     dashboard_origin = os.environ.get("AUTOMINUTES_PUBLIC_URL", app.state.connection["origin"]).rstrip("/")
-    print(f"Receiver dashboard (keep private): {dashboard_origin}/#receiver={receiver}", flush=True)
-    if not args.no_qr and not args.http:
+    print(f"Teacher dashboard: {dashboard_origin}/ (register or sign in)", flush=True)
+    print("For one-time legacy group migration, use the existing receiver-token file in the data directory.", flush=True)
+    if not args.no_qr and not args.http and not app.state.accounts.enabled():
         try:
             import qrcode
             qr = qrcode.QRCode(border=1)

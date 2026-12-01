@@ -4,7 +4,7 @@ import json
 import secrets
 from uuid import UUID
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import Field, model_validator
 
@@ -45,13 +45,15 @@ def install_agent_context(router, store, owner_credential, owned):
         ''')
     bearer=HTTPBearer(auto_error=False)
 
-    def reader(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+    def reader(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        if request.cookies.get('autominutes_session'):
+            return {'owner': request.app.state.accounts.principal(request), 'space': None}
         if not credentials:
             raise HTTPException(401, 'Receiver or scoped Agent credential required')
         token=credentials.credentials
         digest=hashlib.sha256(token.encode()).hexdigest()
         with store.lock:
-            if store.authorized(token):
+            if not request.app.state.accounts.enabled() and store.authorized(token):
                 return {'owner': digest, 'space': None}
             row=store.db.execute('SELECT space_id FROM space_agents WHERE token=?', (digest,)).fetchone()
             if not row:

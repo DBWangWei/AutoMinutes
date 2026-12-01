@@ -10,6 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from . import __version__
 from .body_limit import BodyLimitMiddleware
+from .accounts import install_accounts
 from .spaces import install_spaces
 from .dashboard import install_dashboard
 from .models import CleanupInput, EntryInput, JobCommandInput, PairInput, RevisionInput, SpeakerInput
@@ -38,7 +39,11 @@ def create_app(data_dir=None, *, providers=None, start_worker=True, pairing_code
     bearer = HTTPBearer(auto_error=False)
     app.add_middleware(BodyLimitMiddleware)
 
+    account_owner = install_accounts(app, store)
+
     def authorize(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        if app.state.accounts.enabled():
+            raise HTTPException(410, "旧版直接配对接口已关闭，请使用组邀请上传。")
         if credentials is None or not store.authorized(credentials.credentials):
             raise HTTPException(401, "Pair this phone with the Mac to access recordings", headers={"WWW-Authenticate": "Bearer"})
 
@@ -48,6 +53,8 @@ def create_app(data_dir=None, *, providers=None, start_worker=True, pairing_code
 
     @app.post("/v1/pair")
     def pair(value: PairInput):
+        if app.state.accounts.enabled():
+            raise HTTPException(410, "请使用老师创建的组邀请加入。")
         return {"deviceToken": store.pair(value.code, value.deviceName)}
 
     @app.get("/v1/capabilities", dependencies=[Depends(authorize)])
@@ -148,6 +155,6 @@ def create_app(data_dir=None, *, providers=None, start_worker=True, pairing_code
     def speakers(entry_id: UUID, value: SpeakerInput):
         return store.speaker_operation(str(entry_id), value.model_dump(mode="json"))
 
-    install_dashboard(app, authorize)
-    install_spaces(app, store)
+    install_dashboard(app, account_owner)
+    install_spaces(app, store, account_owner)
     return app

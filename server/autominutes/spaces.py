@@ -43,7 +43,7 @@ class HeartbeatInput(Model):
     recordedMs: int = Field(ge=0, le=7203000)
 
 
-def install_spaces(app, store):
+def install_spaces(app, store, owner_credential):
     with store.lock, store.db:
         store.db.executescript('''
         CREATE TABLE IF NOT EXISTS group_parents(id TEXT PRIMARY KEY, parent_id TEXT);
@@ -60,11 +60,6 @@ def install_spaces(app, store):
         ''')
     router = APIRouter(prefix="/v1/spaces")
     bearer = HTTPBearer(auto_error=False)
-
-    def owner_credential(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
-        if not credentials or not store.authorized(credentials.credentials):
-            raise HTTPException(401, "Receiver pairing required")
-        return hashed(credentials.credentials)
 
     def member_identity(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
         with store.lock:
