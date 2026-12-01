@@ -2,6 +2,7 @@
 import json
 import os
 import tempfile
+import shutil
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
@@ -39,6 +40,15 @@ class FinishInput(Model):
     partCount: int = Field(ge=1, le=2000)
 
 
+def erase_capture(store, cid):
+    row=store.db.execute("SELECT data FROM captures WHERE id=?",(str(cid),)).fetchone()
+    if not row: return
+    value=json.loads(row[0]); value.update(status="deleted",parts=[],receivedParts=[],deletedAt=now())
+    store.db.execute("UPDATE captures SET data=? WHERE id=?",(json.dumps(value),str(cid)))
+    store.db.execute("DELETE FROM capture_feedback WHERE capture_id=?",(str(cid),))
+    shutil.rmtree(store.directory / "captures" / str(UUID(str(cid))),ignore_errors=True)
+
+
 def install_live_audio(router, store, member, owner_credential, owned):
     with store.lock, store.db:
         store.db.execute('CREATE TABLE IF NOT EXISTS captures(id TEXT PRIMARY KEY, member_id TEXT NOT NULL, space_id TEXT NOT NULL, data TEXT NOT NULL)')
@@ -49,7 +59,9 @@ def install_live_audio(router, store, member, owner_credential, owned):
         row = store.db.execute('SELECT * FROM captures WHERE id=?', (str(cid),)).fetchone()
         if not row or (mid is not None and row['member_id'] != mid):
             raise HTTPException(404, 'Recording not found')
-        return json.loads(row['data'])
+        value=json.loads(row['data'])
+        if value['status']=='deleted': raise HTTPException(410,'Recording was deleted')
+        return value
 
     def save(value):
         store.db.execute('UPDATE captures SET data=? WHERE id=?', (json.dumps(value), value['id']))
@@ -58,6 +70,32 @@ def install_live_audio(router, store, member, owner_credential, owned):
         path = store.directory / 'captures' / str(UUID(str(cid)))
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
         return path
+
+    @router.get('/members/me/captures')
+    def history(current=Depends(member)):
+        with store.lock:
+            return {'captures':[json.loads(r[0]) for r in store.db.execute('SELECT data FROM captures WHERE member_id=?',(current['id'],)).fetchall()]}
+
+    @router.delete('/captures/{capture_id}')
+    def withdraw(capture_id: UUID,current=Depends(member)):
+        with store.lock,store.db:
+            row=store.db.execute('SELECT member_id FROM captures WHERE id=?',(str(capture_id),)).fetchone()
+            if row and row[0]!=current['id']: raise HTTPException(404,'Recording not found')
+            if not row:
+                space=store.db.execute('SELECT space_id FROM space_groups WHERE id=?',(current['group_id'],)).fetchone()[0]
+                value=dict(id=str(capture_id),title='已撤销上传',createdAt=now(),status='deleted',parts=[],receivedParts=[])
+                store.db.execute('INSERT INTO captures VALUES(?,?,?,?)',(str(capture_id),current['id'],space,json.dumps(value)))
+            erase_capture(store,capture_id)
+            return {'deleted':True}
+
+    @router.delete('/{space_id}/captures/{capture_id}')
+    def teacher_delete(space_id: UUID,capture_id: UUID,owner=Depends(owner_credential)):
+        with store.lock,store.db:
+            owned(space_id,owner)
+            row=store.db.execute('SELECT space_id FROM captures WHERE id=?',(str(capture_id),)).fetchone()
+            if not row or row[0]!=str(space_id): raise HTTPException(404,'Recording not found')
+            erase_capture(store,capture_id)
+            return {'deleted':True}
 
     @router.post('/captures')
     def start(value: CaptureInput, current=Depends(member)):
@@ -69,7 +107,8 @@ def install_live_audio(router, store, member, owner_credential, owned):
                 if any(recording[k] != v for k, v in metadata.items()):
                     raise HTTPException(409, 'Recording metadata differs')
                 return recording
-            if current['closed']:
+            group_closed=store.db.execute('SELECT s.closed FROM spaces s JOIN space_groups g ON g.space_id=s.id WHERE g.id=?',(current['group_id'],)).fetchone()[0]
+            if group_closed:
                 raise HTTPException(409, 'Space is closed; only existing recordings may finish uploading')
             space = store.db.execute('SELECT space_id FROM space_groups WHERE id=?', (current['group_id'],)).fetchone()[0]
             if value.discussionId and not store.db.execute('SELECT 1 FROM discussions WHERE id=? AND space_id=?', (str(value.discussionId), space)).fetchone():
@@ -106,8 +145,8 @@ def install_live_audio(router, store, member, owner_credential, owned):
             if index < 0 or index >= len(recording['parts']):
                 raise HTTPException(404, 'Declare the audio part first')
             part = recording['parts'][index]
-        target = directory(capture_id)
-        fd, name = tempfile.mkstemp(dir=target, suffix='.upload')
+            target = directory(capture_id)
+            fd, name = tempfile.mkstemp(dir=target, suffix='.upload')
         temporary = Path(name)
         try:
             size = 0
@@ -119,10 +158,10 @@ def install_live_audio(router, store, member, owner_credential, owned):
                     output.write(chunk)
                 output.flush()
                 os.fsync(output.fileno())
-            if size != part['sizeBytes'] or digest(temporary) != part['sha256']:
-                raise HTTPException(400, 'Audio size or SHA-256 mismatch')
             with store.lock, store.db:
                 recording = get(capture_id, current['id'])
+                if size != part['sizeBytes'] or digest(temporary) != part['sha256']:
+                    raise HTTPException(400, 'Audio size or SHA-256 mismatch')
                 os.replace(temporary, target / f"part-{index:04d}.{part.get('extension', 'm4a')}")
                 dirfd = os.open(target, os.O_RDONLY)
                 try:
@@ -154,7 +193,7 @@ def install_live_audio(router, store, member, owner_credential, owned):
     def received(space_id: UUID, owner=Depends(owner_credential)):
         with store.lock:
             owned(space_id, owner)
-            return {'captures': [json.loads(row[0]) for row in store.db.execute('SELECT data FROM captures WHERE space_id=?', (str(space_id),)).fetchall()]}
+            return {'captures': [json.loads(row[0]) for row in store.db.execute("SELECT data FROM captures WHERE space_id=? AND json_extract(data,'$.status')!='deleted'", (str(space_id),)).fetchall()]}
 
     @router.get('/{space_id}/captures/{capture_id}/parts/{index}/audio')
     def audio(space_id: UUID, capture_id: UUID, index: int, principal=Depends(reader)):

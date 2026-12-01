@@ -100,3 +100,32 @@ It accepts local recordings and retains timestamped transcripts and stage report
 [Design](docs/plans/2026-11-04-autominutes-design.md) · [API](docs/api.md) · [Implementation plan](docs/plans/2026-11-04-autominutes-implementation.md) · [Domain glossary](CONTEXT.md)
 
 Server tests inject explicit fake AI providers, with separate real FFmpeg/TLS plumbing checks. They never represent successful speech recognition or cleanup inference. Installation does not silently download model weights or send meeting content to cloud services. Browser automation was not used.
+
+### Group intake and teacher dashboard
+
+The receiver web page now manages nested groups: create a root group, create
+subgroups (for example course → class session → discussion group), rename groups,
+generate reusable invitation links / QR codes, inspect member activity, play audio,
+and delete recordings or an entire group subtree. Child-group contents are shown
+by selecting that child in the tree. Automatic analysis is not part of this UI.
+
+On Android, **组** keeps multiple encrypted membership credentials. The recording
+screen and local recording list/detail have a destination selector. Live capture
+freezes its destination at start; manual uploads freeze it when submitted. Joining
+again on the same installation reuses an existing membership when available.
+The group page queries server membership status and the student's own upload
+history, including recordings whose local copy was deleted.
+
+**撤销 / 删除上传** deletes the server copy and retains the phone's original audio.
+Offline deletion uses a persistent retry queue. Finish an active recording before
+withdrawing it. After deletion succeeds, the local recording may be uploaded to
+another group using a new upload ID. **删除手机上的录音** only removes the phone copy.
+The server retains a small deletion record so delayed retries cannot restore audio.
+Deleting a group also deletes its descendants and server recordings; it does not
+remove audio stored on phones or copies already downloaded by other consumers.
+
+Memberships are device credentials, not cross-device student accounts. Reinstalling
+or clearing application data loses access to that installation's upload history;
+the teacher can still manage those recordings. Update both server and APK together.
+Existing recordings and legacy space APIs are retained; database additions are
+applied automatically when the server starts.

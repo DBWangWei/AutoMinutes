@@ -69,7 +69,9 @@ def install_agent_context(router, store, owner_credential, owned):
         row=store.db.execute('SELECT data FROM captures WHERE id=? AND space_id=?', (str(capture_id),str(space_id))).fetchone()
         if not row:
             raise HTTPException(404, 'Recording not found')
-        return json.loads(row[0])
+        value=json.loads(row[0])
+        if value['status']=='deleted': raise HTTPException(410,'Recording was deleted')
+        return value
 
     @router.post('/{space_id}/agent-token')
     def issue(space_id: UUID, owner=Depends(owner_credential)):
@@ -92,7 +94,9 @@ def install_agent_context(router, store, owner_credential, owned):
             read_owned(space_id,principal)
             recordings=[]
             for row in store.db.execute('SELECT data FROM captures WHERE space_id=?',(str(space_id),)).fetchall():
-                value=json.loads(row[0]);offset=0;parts=[]
+                value=json.loads(row[0])
+                if value['status']=='deleted': continue
+                offset=0;parts=[]
                 for part in value['parts']:
                     if part['index'] in value['receivedParts']:
                         parts.append({**part,'startMs':offset,'audioPath':f"/v1/spaces/{space_id}/captures/{value['id']}/parts/{part['index']}/audio"})

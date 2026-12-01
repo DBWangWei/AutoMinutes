@@ -148,15 +148,17 @@ class Api(private val pairing: Pairing) {
         }
     }
     companion object {
-        fun joinSpace(raw: String): Pairing {
+        fun joinSpace(raw: String, memberships: List<Pairing> = emptyList()): Pairing {
             val uri=Uri.parse(raw.trim())
             require(uri.scheme=="autominutes" && uri.host=="join") { "Open or paste an AutoMinutes invitation link." }
             val endpoint=Uri.parse(uri.getQueryParameter("server") ?: error("Server address is missing."))
             require(endpoint.scheme=="https" && endpoint.host!=null && endpoint.userInfo==null && endpoint.query==null && endpoint.fragment==null && endpoint.path in listOf(null,"","/")) { "Invitation must use an HTTPS server address." }
             val candidate=Pairing(endpoint.host!!,if(endpoint.port==-1) 443 else endpoint.port,uri.getQueryParameter("fingerprint").orEmpty(),"")
             val invitation=uri.getQueryParameter("invitation") ?: error("Invitation is missing.")
-            val result=Api(candidate).request("POST","/v1/spaces/join",JSONObject().put("invitation",invitation).put("deviceName","${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"))
-            return candidate.copy(token=result.getString("deviceToken"),spaceId=result.getString("spaceId"),spaceTitle=result.getString("spaceTitle"),groupName=result.stringOrNull("groupName"),discussionId=result.stringOrNull("discussionId"),discussionTitle=result.stringOrNull("discussionTitle"))
+            val result=Api(candidate).request("POST","/v1/spaces/join",JSONObject().put("invitation",invitation).put("resumeTokens",memberships.filter { it.host==candidate.host && it.port==candidate.port && it.fingerprint==candidate.fingerprint }.map { it.token }.jsonArray { it }).put("deviceName","${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"))
+            val joined=candidate.copy(token=result.getString("deviceToken"),spaceId=result.getString("spaceId"),spaceTitle=result.getString("spaceTitle"),groupName=result.stringOrNull("groupName"),discussionId=result.stringOrNull("discussionId"),discussionTitle=result.stringOrNull("discussionTitle"))
+            val membership=Api(joined).request("GET","/v1/spaces/membership")
+            return joined.copy(spaceTitle=membership.getString("path"),groupName=null,discussionTitle=null)
         }
         fun parseUri(raw: String): Pair<Pairing,String> {
             val uri=Uri.parse(raw.trim())

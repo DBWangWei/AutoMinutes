@@ -33,7 +33,7 @@ data class PendingOperation(val method: String, val path: String, val body: Stri
     companion object { fun parse(j: JSONObject) = PendingOperation(j.getString("method"), j.getString("path"), j.getString("body")) }
 }
 data class Entry(
-    val id: String = newId(), val title: String = "Recording", val kind: String = "memo", val createdAt: String = now(),
+    val id: String = newId(), val remoteId: String = id, val title: String = "Recording", val kind: String = "memo", val createdAt: String = now(),
     val durationMs: Long = 0, val status: String = "draft", val parts: List<AudioPart> = emptyList(),
     val activePartName: String? = null, val audioVerified: Boolean = false, val receivedParts: List<Int> = emptyList(),
     val speakers: List<Speaker> = emptyList(), val revisions: List<Revision> = emptyList(),
@@ -45,7 +45,7 @@ data class Entry(
     val cleaned get() = revisions.find { it.id == currentCleanedId }
     val isLocalOnly get() = status == "local_only"
     val isDraft get() = status in setOf("draft", "recording", "paused", "review")
-    fun json() = JSONObject().put("id",id).put("title",title).put("kind",kind).put("createdAt",createdAt)
+    fun json() = JSONObject().put("id",id).put("remoteId",remoteId).put("title",title).put("kind",kind).put("createdAt",createdAt)
         .put("durationMs",durationMs).put("status",status).put("parts",parts.jsonArray { it.json() })
         .put("activePartName",activePartName ?: JSONObject.NULL).put("audioVerified",audioVerified)
         .put("receivedParts",JSONArray(receivedParts)).put("speakers",speakers.jsonArray { it.json() })
@@ -71,7 +71,7 @@ data class Entry(
     }
     companion object {
         fun parse(j: JSONObject): Entry = Entry(
-            id=j.getString("id"),title=j.getString("title"),kind=j.getString("kind"),createdAt=j.getString("createdAt"),
+            id=j.getString("id"),remoteId=j.optString("remoteId",j.getString("id")),title=j.getString("title"),kind=j.getString("kind"),createdAt=j.getString("createdAt"),
             durationMs=j.getLong("durationMs"),status=if(!j.has("uploadRequested") && !j.optBoolean("registered") && j.getString("status")=="waiting_upload") "local_only" else j.getString("status"),parts=j.getJSONArray("parts").objects().map(AudioPart::parse),
             activePartName=j.stringOrNull("activePartName"),audioVerified=j.optBoolean("audioVerified"),
             receivedParts=j.optJSONArray("receivedParts")?.let { a -> (0 until a.length()).map(a::getInt) } ?: emptyList(),

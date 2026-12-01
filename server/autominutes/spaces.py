@@ -17,12 +17,18 @@ def hashed(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+class RenameInput(Model):
+    title: str = Field(min_length=1, max_length=160)
+
+
 class SpaceInput(Model):
+    parentId: UUID | None = None
     title: str = Field(min_length=1, max_length=160)
     groups: list[str] = Field(default_factory=list, max_length=50)
 
 
 class JoinInput(Model):
+    resumeTokens: list[str] = Field(default_factory=list, max_length=200)
     invitation: str = Field(min_length=20, max_length=200)
     deviceName: str = Field(min_length=1, max_length=100)
 
@@ -40,6 +46,8 @@ class HeartbeatInput(Model):
 def install_spaces(app, store):
     with store.lock, store.db:
         store.db.executescript('''
+        CREATE TABLE IF NOT EXISTS group_parents(id TEXT PRIMARY KEY, parent_id TEXT);
+        CREATE TABLE IF NOT EXISTS deleted_spaces(id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS spaces(id TEXT PRIMARY KEY, owner TEXT NOT NULL,
           title TEXT NOT NULL, created REAL NOT NULL, closed INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS space_groups(id TEXT PRIMARY KEY, space_id TEXT NOT NULL,
@@ -66,7 +74,9 @@ def install_spaces(app, store):
               (hashed(credentials.credentials) if credentials else "",)).fetchone()
             if not row:
                 raise HTTPException(401, "Join a space first")
-            return dict(row)
+            result=dict(row)
+            result["deleted"]=bool(store.db.execute("SELECT 1 FROM deleted_spaces d JOIN space_groups g ON d.id=g.space_id WHERE g.id=?",(result["group_id"],)).fetchone())
+            return result
 
     def member(current=Depends(member_identity)):
         if current["closed"]:
@@ -75,18 +85,24 @@ def install_spaces(app, store):
 
     def owned(space_id, owner):
         row = store.db.execute("SELECT * FROM spaces WHERE id=? AND owner=?", (str(space_id), owner)).fetchone()
-        if not row:
+        if not row or store.db.execute("SELECT 1 FROM deleted_spaces WHERE id=?",(str(space_id),)).fetchone():
             raise HTTPException(404, "Space not found")
         return dict(row)
 
     @router.post("")
     def create(value: SpaceInput, owner=Depends(owner_credential)):
+        if not value.title.strip(): raise HTTPException(422,"Name is required")
+        value.title=value.title.strip()
         names = [name.strip() for name in value.groups]
         if any(not name or len(name) > 100 for name in names) or len(set(names)) != len(names):
             raise HTTPException(422, "Group names must be nonempty, unique, and at most 100 characters")
         cid = str(uuid4())
         groups = []
         with store.lock, store.db:
+            if value.parentId:
+                parent=owned(value.parentId,owner)
+                if parent["closed"]: raise HTTPException(409,"Parent group is closed")
+            store.db.execute("INSERT INTO group_parents VALUES(?,?)",(cid,str(value.parentId) if value.parentId else None))
             store.db.execute("INSERT INTO spaces VALUES(?,?,?,?,0)", (cid, owner, value.title, time.time()))
             for name in names or [""]:
                 gid, invitation = str(uuid4()), secrets.token_urlsafe(32)
@@ -102,8 +118,14 @@ def install_spaces(app, store):
             if not group or group["closed"]:
                 raise HTTPException(401, "Invitation is invalid or space is closed")
             token, mid = secrets.token_urlsafe(40), str(uuid4())
-            store.db.execute("INSERT INTO space_members VALUES(?,?,?,?,?,?)",
-                             (hashed(token), mid, group["id"], value.deviceName, time.time(), '{}'))
+            existing=None
+            for candidate in value.resumeTokens:
+                existing=store.db.execute("SELECT id FROM space_members WHERE token=? AND group_id=?",(hashed(candidate),group["id"])).fetchone()
+                if existing:
+                    token,mid=candidate,existing["id"]; break
+            if not existing:
+                store.db.execute("INSERT INTO space_members VALUES(?,?,?,?,?,?)",
+                                 (hashed(token), mid, group["id"], value.deviceName, time.time(), '{}'))
             discussion=store.db.execute("SELECT d.id,d.title FROM invitation_discussions i JOIN discussions d ON d.id=i.discussion_id WHERE i.invitation=?", (hashed(value.invitation),)).fetchone()
             return {"discussionId":discussion["id"] if discussion else None,"discussionTitle":discussion["title"] if discussion else None,"deviceToken": token, "memberId": mid, "spaceId": group["space_id"],
                     "spaceTitle": group["title"], "groupId": group["id"] if group["name"] else None, "groupName": group["name"] or None}
@@ -114,6 +136,41 @@ def install_spaces(app, store):
             store.db.execute("UPDATE space_members SET heartbeat=?,progress=? WHERE id=?",
                              (time.time(), value.model_dump_json(), current["id"]))
         return {"ok": True}
+
+    @router.get("/membership")
+    def membership(current=Depends(member_identity)):
+        with store.lock:
+            row=store.db.execute("SELECT s.id,s.title,g.name FROM space_groups g JOIN spaces s ON s.id=g.space_id WHERE g.id=?",(current["group_id"],)).fetchone()
+            titles=[row["title"]]; sid=row["id"]
+            while True:
+                parent=store.db.execute("SELECT s.id,s.title FROM group_parents p JOIN spaces s ON s.id=p.parent_id WHERE p.id=?",(sid,)).fetchone()
+                if not parent: break
+                titles.insert(0,parent["title"]); sid=parent["id"]
+            if row["name"]: titles.append(row["name"])
+            return {"memberId":current["id"],"spaceId":row["id"],"path":" / ".join(titles),"status":"deleted" if current["deleted"] else "closed" if current["closed"] else "joined"}
+
+    @router.patch("/{space_id}")
+    def rename(space_id: UUID, value: RenameInput, owner=Depends(owner_credential)):
+        with store.lock,store.db:
+            owned(space_id,owner)
+            if not value.title.strip(): raise HTTPException(422,"Name is required")
+            store.db.execute("UPDATE spaces SET title=? WHERE id=?",(value.title.strip(),str(space_id)))
+            return {"id":str(space_id),"title":value.title.strip()}
+
+    @router.delete("/{space_id}")
+    def delete_group(space_id: UUID, owner=Depends(owner_credential)):
+        from .live_audio import erase_capture
+        with store.lock,store.db:
+            owned(space_id,owner)
+            ids=[str(space_id)]
+            for sid in ids:
+                ids.extend(r[0] for r in store.db.execute("SELECT id FROM group_parents WHERE parent_id=?",(sid,)).fetchall())
+            for sid in ids:
+                for r in store.db.execute("SELECT id FROM captures WHERE space_id=?",(sid,)).fetchall(): erase_capture(store,r[0])
+                store.db.execute("INSERT OR IGNORE INTO deleted_spaces VALUES(?)",(sid,))
+                store.db.execute("UPDATE spaces SET closed=1 WHERE id=?",(sid,))
+                store.db.execute("DELETE FROM space_agents WHERE space_id=?",(sid,))
+            return {"deleted":True,"groupCount":len(ids)}
 
     @router.get("/{space_id}")
     def overview(space_id: UUID, owner=Depends(owner_credential)):
@@ -133,7 +190,7 @@ def install_spaces(app, store):
     def list_spaces(owner=Depends(owner_credential)):
         with store.lock:
             return {"spaces": [dict(row) for row in store.db.execute(
-                "SELECT id,title,created,closed FROM spaces WHERE owner=? ORDER BY created DESC", (owner,)).fetchall()]}
+                "SELECT s.id,s.title,s.created,s.closed,p.parent_id AS parentId FROM spaces s LEFT JOIN group_parents p ON p.id=s.id WHERE owner=? AND s.id NOT IN (SELECT id FROM deleted_spaces) ORDER BY created", (owner,)).fetchall()]}
 
     @router.post("/{space_id}/discussions")
     def create_discussion(space_id: UUID, value: DiscussionInput, owner=Depends(owner_credential)):

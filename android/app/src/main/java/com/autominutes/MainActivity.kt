@@ -91,7 +91,7 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
         else runCatching { RecordingService.start(context,liveUpload) }.onFailure { tasks.message(it.message ?: "Could not start recording.") }
     }
     Scaffold(topBar={ TopAppBar(title={ Text("AutoMinutes") },actions={ if(selected!=null) TextButton(onClick={ selected=null }) { Text("返回") } }) },
-        bottomBar={ NavigationBar { listOf("Record","Recordings","Settings").forEach { name -> NavigationBarItem(selected=tab==name && selected==null,onClick={ selected=null;tab=name },icon={ NavGlyph(name) },label={ Text(when(name) { "Record"->"录音";"Recordings"->"记录";else->"连接" }) }) } } },
+        bottomBar={ NavigationBar { listOf("Record","Recordings","Settings").forEach { name -> NavigationBarItem(selected=tab==name && selected==null,onClick={ selected=null;tab=name },icon={ NavGlyph(name) },label={ Text(when(name) { "Record"->"录音";"Recordings"->"记录";else->"组" }) }) } } },
         snackbarHost={ SnackbarHost(snack) }) { padding ->
         Box(Modifier.padding(padding)) {
             val entry=entries.find { it.id==selected }
@@ -139,11 +139,12 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
             }
         }
         if(capture.id==null && draft==null) {
+            GroupTargetPicker()
             OutlinedCard(Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp)) {
                 Row(Modifier.padding(18.dp),verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         Text("边录边传",style=MaterialTheme.typography.titleMedium)
-                        Text(target?.spaceTitle ?: "在连接页加入接收空间后开启",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if(target!=null) "上传到上方选择的组" else "在组页面加入后开启",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked=liveUpload && target!=null,onCheckedChange=onLiveChange,enabled=target!=null)
                 }
@@ -193,12 +194,13 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
         Heading("我的录音")
         OutlinedButton(onClick={importer.launch(arrayOf("audio/*"))}) {Text("导入音频")}
         if(entries.any { it.isLocalOnly }) {
-            Text("接收方：${PairingStore(context,"space.enc").load()?.spaceTitle ?: "已配对服务器"}")
+            GroupTargetPicker()
             Text("只有你选择的录音会上传。")
             Button(onClick={
                 val ids=chosen.map { it.id }
+                val destination=PairingStore(context,"space.enc").load()
                 tasks.run {
-                    withContext(Dispatchers.IO) { ids.forEach { requestDelivery(context,repo,it) } }
+                    withContext(Dispatchers.IO) { ids.forEach { requestDelivery(context,repo,it,destination) } }
                     ids.forEach { SyncWorker.enqueue(context,it,true) }
                     selected=selected-ids.toSet()
                 }
@@ -249,8 +251,8 @@ fun statusLabel(status: String): String = when(status) {
     var busy by remember { mutableStateOf(false) }
     LaunchedEffect(incomingUri) { if(incomingUri?.startsWith("autominutes://pair")==true) { link=incomingUri;expanded=true } }
     Page {
-        Heading("连接接收方")
-        Text("一次加入，下次直接上传。",color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Heading("组与上传")
+        Text("加入多个组，按需选择上传目标。",color=MaterialTheme.colorScheme.onSurfaceVariant)
         SpaceConnectionCard(incomingUri,tasks)
         OutlinedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {

@@ -13,43 +13,57 @@ import org.json.JSONObject
 
 @Composable fun SpaceConnectionCard(incomingUri: String?, tasks: UiTasks) {
     val context=LocalContext.current
-    val store=remember { PairingStore(context,"space.enc") }
-    var space by remember { mutableStateOf(store.load()) }
+    val registry=remember { GroupMemberships(context) }
+    var groups by remember { mutableStateOf(registry.all()) }
     var link by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("") }
+    var statuses by remember { mutableStateOf(mapOf<String,String>()) }
+    var records by remember { mutableStateOf(listOf<Pair<Pairing,JSONObject>>()) }
+    var deleting by remember { mutableStateOf<Pair<Pairing,JSONObject>?>(null) }
+    suspend fun refresh() {
+        val found=mutableListOf<Pair<Pairing,JSONObject>>()
+        for(group in groups) {
+            try {
+                val result=withContext(Dispatchers.IO) { Api(group).request("GET","/v1/spaces/membership") to Api(group).request("GET","/v1/spaces/members/me/captures") }
+                registry.update(group.copy(spaceTitle=result.first.getString("path"),groupName=null,discussionTitle=null))
+                val state=when(result.first.getString("status")) { "joined"->"已加入";"closed"->"已关闭";else->"组已删除" }
+                statuses=statuses+(group.token to "$state · ${result.first.getString("path")}")
+                result.second.getJSONArray("captures").objects().forEach { found.add(group to it) }
+            } catch(e: Exception) { statuses=statuses+(group.token to "暂时无法确认：${e.message}") }
+        }
+        records=found
+    }
     LaunchedEffect(incomingUri) { if(incomingUri?.startsWith("autominutes://join")==true) link=incomingUri }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Text("接收空间",style=MaterialTheme.typography.titleLarge)
-            Text("连接实验室或老师的空间，用于组会、课堂和日常讨论。分组可选。")
-            space?.let { target ->
-                Text(target.spaceTitle.orEmpty(),style=MaterialTheme.typography.titleMedium)
-                target.discussionTitle?.let { Text("讨论 · $it") }
-                target.groupName?.let { Text("小组 · $it") }
-                Text("已加入 · ${target.host}",style=MaterialTheme.typography.bodySmall)
-                Row {
-                    TextButton(enabled=!busy,onClick={ tasks.run {
-                        busy=true
-                        try {
-                            withContext(Dispatchers.IO) { Api(target).request("POST","/v1/spaces/heartbeat",JSONObject().put("state","idle").put("recordedMs",0)) }
-                            status="连接正常"
-                        } finally { busy=false }
-                    } }) { Text("检查连接") }
-                    TextButton(enabled=!busy,onClick={ store.clear();space=null;status="" }) { Text("退出空间") }
-                }
-            }
-            if(space==null || link.isNotBlank()) {
-                OutlinedTextField(link,{ link=it },label={ Text("邀请链接") },maxLines=2,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
-                Button(enabled=!busy && link.isNotBlank(),onClick={ tasks.run {
-                    busy=true
-                    try {
-                        val joined=withContext(Dispatchers.IO) { Api.joinSpace(link).also(store::save) }
-                        space=joined;link="";status="已加入接收空间"
-                    } finally { busy=false }
-                } }) { Text(if(busy) "正在加入…" else if(space==null) "加入空间" else "使用这份邀请") }
-            }
-            if(status.isNotBlank()) Text(status)
+    LaunchedEffect(groups) { refresh() }
+    Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        Text("我加入的组",style=MaterialTheme.typography.titleLarge)
+        groups.forEach { group -> Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
+            Text(group.groupLabel(),style=MaterialTheme.typography.titleMedium)
+            Text(statuses[group.token] ?: "正在检查成员状态…",style=MaterialTheme.typography.bodySmall)
+        } } }
+        if(groups.isEmpty()) Text("尚未加入组。可以同时加入多个组，上传时选择目标。")
+        OutlinedTextField(link,{link=it},label={Text("邀请链接")},maxLines=2,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
+        Button(enabled=!busy && link.isNotBlank(),onClick={tasks.run {
+            busy=true
+            try { withContext(Dispatchers.IO) { registry.add(Api.joinSpace(link,registry.all())) };groups=registry.all();link="" } finally { busy=false }
+        }}) {Text("加入组")}
+        OutlinedButton(enabled=!busy,onClick={tasks.run {busy=true;try {refresh()} finally {busy=false}}}) {Text("刷新成员状态与上传记录")}
+        Text("我的上传记录",style=MaterialTheme.typography.titleLarge)
+        Text("删除服务器上传不会删除手机原始音频。",style=MaterialTheme.typography.bodySmall)
+        records.sortedByDescending { it.second.optString("createdAt") }.forEach { pair ->
+            val record=pair.second
+            Card(Modifier.fillMaxWidth()) {Column(Modifier.padding(16.dp)) {
+                Text(record.optString("title"));Text(pair.first.groupLabel(),style=MaterialTheme.typography.bodySmall)
+                Text(record.optString("createdAt").take(19)+" · "+if(record.optString("status")=="deleted") "已删除" else statusLabel(record.optString("status")))
+                if(record.optString("status")!="deleted") TextButton(onClick={deleting=pair}) {Text("撤销 / 删除上传")}
+            }}
         }
     }
+    deleting?.let { pair -> AlertDialog(onDismissRequest={deleting=null},title={Text("删除服务器上传？")},text={Text("服务器上的这份音频将永久删除；本地音频保留。离线时会排队重试。正在录音时请先结束录音。")},confirmButton={TextButton(onClick={tasks.run {
+        val id=pair.second.getString("id")
+        val local=Repository.get(context).entries.value.firstOrNull {it.remoteId==id}
+        check(local?.isDraft!=true) {"请先结束录音再撤销上传。"}
+        queueWithdrawal(context,pair.first,id,local?.id)
+        deleting=null;tasks.message("删除已排队，完成后刷新查看。")
+    }}) {Text("删除上传")}},dismissButton={TextButton(onClick={deleting=null}) {Text("取消")}}) }
 }
