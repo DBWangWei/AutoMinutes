@@ -116,8 +116,9 @@ function openDetail(r){
   const line=node('div',undefined,'audio-position'),position=node('span','00:00 / '+time(r.durationMs||0));line.append(play,position);const seek=node('input',undefined,'timeline');seek.type='range';seek.min='0';seek.max=String(r.durationMs||1);seek.step='100';seek.value='0';seek.setAttribute('aria-label','录音播放位置');seek.disabled=!r.parts.length;
   const note=node('p',undefined,'small');audioBox.append(line,seek,note,audio);box.append(audioBox);const connection=node('p',undefined,'connection-note');connection.hidden=true;box.append(connection);
   const dl=node('dl');for(const [label,value] of [['上传来源',r.deviceName||'上传设备'],['录制时间',date(r.createdAt)],['时长',time(r.durationMs||0)]])dl.append(node('dt',label),node('dd',value));box.append(dl);
-  const actions=node('div',undefined,'detail-actions');actions.append(button('下载原始音频',()=>download(playback?.record||r),'secondary full'),button('更多操作',()=>recordActions(playback?.record||r),'text-button'));box.append(actions,node('p','原始音频不做改写；多段录音按顺序打包下载。','download-note'));
-  playback={record:r,index:0,audio,url:null,play,position,seek,note,connection,waiting:false,serial:0};
+  const transcriptDownload=button('下载文字稿（TXT）',()=>downloadTranscript(r),'secondary full');transcriptDownload.disabled=true;transcriptDownload.title='转写完成后可下载';
+  const actions=node('div',undefined,'detail-actions');actions.append(transcriptDownload,button('下载原始音频',()=>download(playback?.record||r),'secondary full'),button('更多操作',()=>recordActions(playback?.record||r),'text-button'));box.append(actions,node('p','原始音频不做改写；多段录音按顺序打包下载。','download-note'));
+  playback={record:r,index:0,audio,url:null,play,position,seek,note,connection,waiting:false,serial:0,transcriptDownload};
   const transcriptBox=node('section',undefined,'transcript-box');transcriptBox.tabIndex=-1;transcriptBox.setAttribute('aria-label','转写文字');transcriptBox.append(node('h3','转写文字'),node('p','正在获取转写…'));box.insertBefore(transcriptBox,dl);loadTranscript(r,transcriptBox,playback);
   audio.ontimeupdate=updatePlayer;audio.onplay=updatePlayer;audio.onpause=updatePlayer;audio.onerror=()=>{if(playback){playback.note.textContent='暂时无法播放，点击播放可重试。';audio.removeAttribute('src');playback.play.textContent='重试播放';}};
   audio.onended=action(async()=>{if(!playback)return;if(playback.index+1<playback.record.parts.length)await loadAudioPart(playback.index+1,true);else{playback.waiting=playback.record.liveUpload&&playback.record.status!=='received';updatePlayer();}});
@@ -128,12 +129,13 @@ async function loadTranscript(r,box,player){
   const path=`/v1/spaces/${r.spaceId}/captures/${r.id}/transcript`;
   try{
     const result=await api(path);if(playback!==player)return;
+    player.transcriptDownload.disabled=result.status!=='ready';player.transcriptDownload.title=result.status==='ready'?'包含时间戳和说话人标签':'转写完成后可下载';
     box.replaceChildren(node('h3','转写文字'));
     if(result.status==='ready'){
       box.append(node('p','自动转写 · 说话人编号仅在本条录音内有效，可能存在识别错误。','small'));
       if(result.speakerError)box.append(node('p',result.speakerError,'small'));
       const text=(result.segments||[]).map(s=>`[${time(s.start*1000)}] ${s.speaker||'未区分说话人'}：${s.text.trim()}`).join('\n');
-      box.append(button('复制文字',async()=>{await navigator.clipboard.writeText(text);notify('转写文字已复制');},'secondary'));
+      const textActions=node('div',undefined,'transcript-actions');textActions.append(button('复制文字',async()=>{await navigator.clipboard.writeText(text);notify('转写文字已复制');},'secondary'),button('下载文字稿（TXT）',()=>downloadTranscript(r),'secondary'));box.append(textActions);
       for(const s of result.segments||[]){const row=node('div',undefined,'transcript-turn');row.append(node('div',`${time(s.start*1000)} · ${s.speaker||'未区分说话人'}`,'small'),node('p',s.text.trim()));box.append(row);}
       if(!result.segments?.length)box.append(node('p','未识别到可转写的语音。'));
       return;
@@ -142,6 +144,16 @@ async function loadTranscript(r,box,player){
     if(result.status==='failed'){box.append(button('重试转写',async()=>{await api(path+'/retry','POST',{});loadTranscript(r,box,player);},'secondary'));return;}
   }catch(error){if(playback!==player)return;box.replaceChildren(node('h3','转写文字'),node('p','暂时无法获取转写，正在等待重连。'));}
   player.transcriptTimer=setTimeout(()=>loadTranscript(r,box,player),5000);
+}
+async function downloadTranscript(r){
+  // Fetch again so revoked access or a withdrawn recording cannot export stale data.
+  const result=await api(`/v1/spaces/${r.spaceId}/captures/${r.id}/transcript`);
+  if(result.status!=='ready')throw Error('文字稿尚未生成，请转写完成后再下载。');
+  const content=(result.segments||[]).map(s=>`[${time(s.start*1000)} – ${time(s.end*1000)}] ${s.speaker||'未区分说话人'}：${s.text.trim()}`).join('\r\n\r\n');
+  const text=`${r.title}\r\n组：${groupPath(r.spaceId)}\r\n录制时间：${date(r.createdAt)}\r\n自动转写，可能存在识别错误；说话人编号仅在本条录音内有效。\r\n\r\n${content||'未识别到可转写的语音。'}\r\n`;
+  const url=URL.createObjectURL(new Blob(['\uFEFF',text],{type:'text/plain;charset=utf-8'}));
+  const a=node('a');a.href=url;a.download=(r.title||'录音').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,120)+'-文字稿.txt';
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
 async function loadAudioPart(index,autoplay,offset=0){
   const p=playback;if(!p)return;const part=p.record.parts[index];if(!part)return;const serial=++p.serial;p.note.textContent='正在加载音频…';const response=await fetch(part.audioPath,{credentials:'same-origin'});if(!response.ok)throw Error('音频暂时无法读取，请刷新后重试。');const blob=await response.blob();if(playback!==p||serial!==p.serial)return;
