@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f3f5f8"><title>AutoMinutes · 老师工作台</title><link rel="stylesheet" href="/dashboard/style.css?v=3"><script src="/dashboard/app.js?v=3" defer></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f3f5f8"><title>AutoMinutes · 老师工作台</title><link rel="stylesheet" href="/dashboard/style.css?v=4"><script src="/dashboard/app.js?v=3" defer></script></head>
 <body>
 <a class="skip-link" href="#main">跳到内容</a>
 <section id="login" class="auth-page">
@@ -27,7 +27,7 @@
     <div class="mobile-top"><button id="toggleNav" class="secondary">我的组</button><button id="mcpMobile" class="text-button">Agent / MCP 接入</button></div>
     <header class="page-header"><nav id="breadcrumbs" class="breadcrumbs" aria-label="当前位置"></nav><div class="title-row"><div><h1 id="pageTitle">最近收到</h1><p id="pageSubtitle" class="muted"></p></div><div id="groupActions" class="header-actions" hidden><button id="invite" class="primary">邀请加入</button><button id="createChild" class="secondary">＋ 新建子组</button></div></div></header>
     <nav id="groupTabs" class="tabs" aria-label="组内容" hidden><button data-tab="recordings" class="active">录音</button><button data-tab="members">成员</button><button data-tab="settings">设置</button></nav>
-    <section id="recordingsPanel"><div class="toolbar"><label class="sr-only" for="recordSearch">搜索录音名称</label><input id="recordSearch" placeholder="搜索录音名称…" autocomplete="off"><label class="sr-only" for="dateFilter">日期范围</label><select id="dateFilter"><option value="all">全部日期</option><option value="1">今天</option><option value="7">最近 7 天</option><option value="30">最近 30 天</option></select><label id="childrenLabel" class="check-label"><input id="includeChildren" type="checkbox" checked>包含子组</label><button id="refresh" class="icon-button" aria-label="刷新录音列表">↻</button></div>
+    <section id="recordingsPanel"><div class="toolbar"><label class="sr-only" for="recordSearch">搜索录音名称</label><input id="recordSearch" placeholder="搜索录音名称…" autocomplete="off"><label class="sr-only" for="dateFilter">日期范围</label><span class="date-select"><select id="dateFilter"><option value="all">全部日期</option><option value="1">今天</option><option value="7">最近 7 天</option><option value="30">最近 30 天</option></select><span class="select-chevron" aria-hidden="true"></span></span><label id="childrenLabel" class="check-label"><input id="includeChildren" type="checkbox" checked>包含子组</label><button id="refresh" class="icon-button" aria-label="刷新录音列表">↻</button></div>
       <div class="table-wrap"><table><thead><tr><th>录音名称</th><th>来源</th><th>时长</th><th>时间</th><th><span class="sr-only">操作</span></th></tr></thead><tbody id="recordRows"></tbody></table></div>
       <div id="emptyState" class="empty" hidden></div><footer class="list-footer"><span id="recordCount"></span><span id="updated"></span></footer>
     </section>
@@ -36,6 +36,6 @@
   </main>
   <aside id="detail" class="detail" hidden aria-label="录音详情"><header><h2>录音详情</h2><button id="closeDetail" class="icon-button" aria-label="关闭录音详情">×</button></header><div id="detailContent"></div></aside>
 </div>
-<dialog id="modal"><form method="dialog" class="modal-close"><button class="icon-button" aria-label="关闭弹窗">×</button></form><div id="modalContent"></div></dialog>
+<dialog id="modal"><form method="dialog" class="modal-close"><button class="icon-button" aria-label="关闭弹窗"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></form><div id="modalContent"></div></dialog>
 <div id="status" class="toast" role="status" aria-live="polite" hidden></div>
 </body></html>
