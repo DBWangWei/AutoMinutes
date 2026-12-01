@@ -35,13 +35,17 @@ function groupPath(id){return path(id).map(g=>g.title).join(' / ');}
 function groupLink(id,tab='recordings',record=null){const p=new URLSearchParams();if(id)p.set('group',id);if(tab!=='recordings')p.set('tab',tab);if(record)p.set('record',record);return '#'+(p.toString()||'recent');}
 function navigate(id,tab='recordings',record=null){location.hash=groupLink(id,tab,record);if(location.hash===groupLink(state.groupId,state.tab,state.recordId))readRoute();}
 async function loadGroups(){const generation=state.generation;const data=await api('/v1/spaces');if(generation!==state.generation||!state.user)return;state.groups=data.spaces;renderTree();await readRoute();}
+function treeIcon(kind){
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');svg.setAttribute('class',kind==='folder'?'folder-icon':'tree-chevron');
+  const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',kind==='folder'?'M3 7V6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z':'m9 6 6 6-6 6');svg.append(path);return svg;
+}
 function renderTree(){
   const query=$('groupSearch').value.trim().toLowerCase();const tree=$('spaces');tree.replaceChildren();$('recent').classList.toggle('active',!state.groupId);
   function add(parent,depth){for(const g of state.groups.filter(g=>(g.parentId||null)===parent)){
     const matches=!query||groupPath(g.id).toLowerCase().includes(query)||state.groups.some(child=>path(child.id).some(p=>p.id===g.id)&&child.title.toLowerCase().includes(query));if(!matches)continue;
     const row=node('div',undefined,'tree-row'+(state.groupId===g.id?' active':''));row.style.paddingLeft=`${depth*14}px`;
-    const children=state.groups.some(c=>c.parentId===g.id);const toggle=button(children?(collapsed.has(g.id)?'›':'⌄'):'',()=>{collapsed.has(g.id)?collapsed.delete(g.id):collapsed.add(g.id);renderTree();},'toggle');toggle.disabled=!children;toggle.setAttribute('aria-label',(collapsed.has(g.id)?'展开':'折叠')+g.title);if(children)toggle.setAttribute('aria-expanded',String(!collapsed.has(g.id)));row.append(toggle);
-    const link=node('a');link.href=groupLink(g.id);link.title=groupPath(g.id);if(state.groupId===g.id)link.setAttribute('aria-current','page');const icon=node('span',undefined,'folder');icon.setAttribute('aria-hidden','true');link.append(icon,node('span',g.title,'tree-title'));row.append(link);tree.append(row);if(!collapsed.has(g.id)||query)add(g.id,depth+1);
+    const children=state.groups.some(c=>c.parentId===g.id);const toggle=button('',()=>{collapsed.has(g.id)?collapsed.delete(g.id):collapsed.add(g.id);renderTree();},'toggle');toggle.disabled=!children;toggle.setAttribute('aria-label',(collapsed.has(g.id)?'展开':'折叠')+g.title);if(children){toggle.setAttribute('aria-expanded',String(!collapsed.has(g.id)));toggle.append(treeIcon('chevron'));}row.append(toggle);
+    const link=node('a');link.href=groupLink(g.id);link.title=groupPath(g.id);if(state.groupId===g.id)link.setAttribute('aria-current','page');const icon=treeIcon('folder');link.append(icon,node('span',g.title,'tree-title'));row.append(link);tree.append(row);if(!collapsed.has(g.id)||query)add(g.id,depth+1);
   }}add(null,0);
   if(!state.groups.length)tree.append(node('p','创建一个组，开始接收录音。','section-note'));
   else if(!tree.childElementCount)tree.append(node('p','没有找到匹配的组。','section-note'));
