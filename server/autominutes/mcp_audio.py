@@ -1,4 +1,4 @@
-"""Teacher-scoped, read-only MCP over Streamable HTTP. No audio inference."""
+"""Teacher-scoped, read-only audio and transcript MCP over Streamable HTTP."""
 import hashlib
 import json
 import os
@@ -144,6 +144,15 @@ def install_mcp(app, store):
         """Get a recording's original audio manifest, ordered received parts, timings, hashes and completion state."""
         who=principal(ctx)
         with store.lock:return metadata(recording(who['owner'],recording_id),True)
+
+    @mcp.tool(annotations=readonly)
+    def get_transcript(ctx:Context,recording_id:UUID)->dict[str,Any]:
+        """Read server transcription with timestamps and anonymous speaker labels, or its queue status."""
+        from .capture_transcripts import read
+        who=principal(ctx)
+        with store.lock:
+            value=recording(who['owner'],recording_id)
+            return read(store.db,recording_id) if value['status']=='received' else {'status':'awaiting_upload','segments':[]}
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True,destructiveHint=False,idempotentHint=False,openWorldHint=False))
     def get_audio(ctx:Context,recording_id:UUID,part_index:int)->dict[str,Any]:

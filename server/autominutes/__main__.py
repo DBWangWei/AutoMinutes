@@ -59,7 +59,7 @@ def main():
     print("Source audio stays in the server data directory. Receive-only mode does not run transcription or analysis.", flush=True)
     try:
         uvicorn.run(app, host=args.host, port=args.port, ssl_certfile=None if args.http else str(cert), ssl_keyfile=None if args.http else str(key),
-                    ssl_ciphers="TLSv1.2+HIGH:!aNULL:!eNULL", access_log=False)
+                    ssl_ciphers="TLSv1.2+HIGH:!aNULL:!eNULL", access_log=False, timeout_graceful_shutdown=15)
     finally:
         os.close(lock_descriptor)
 

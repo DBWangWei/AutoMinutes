@@ -29,6 +29,7 @@ private data class UploadRow(val target:Pairing,val record:JSONObject,val local:
     val context=LocalContext.current;val groups=remember(group?.token) {group?.let {listOf(it)} ?: GroupMemberships(context).all()}
     var remote by remember {mutableStateOf(groups.flatMap{g->cachedHistory(context,g).map{UploadRow(g,it)}})}
     var filter by remember {mutableStateOf("全部")};var busy by remember {mutableStateOf(false)};var message by remember {mutableStateOf("")};var tick by remember {mutableIntStateOf(0)}
+    var transcript by remember {mutableStateOf<UploadRow?>(null)}
     var menu by remember {mutableStateOf<String?>(null)};var withdrawing by remember {mutableStateOf<UploadRow?>(null)};var details by remember {mutableStateOf<UploadRow?>(null)}
     suspend fun refresh(){
         busy=true;var failures=0
@@ -54,6 +55,7 @@ private data class UploadRow(val target:Pairing,val record:JSONObject,val local:
                 val status=label(row)
                 Column(Modifier.fillMaxWidth().padding(vertical=18.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Top){Text(row.record.optString("title"),style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f));Box{TextButton(onClick={menu=row.id}){Text("⋯")};DropdownMenu(expanded=menu==row.id,onDismissRequest={menu=null}){
+                        if(status!="已撤回")DropdownMenuItem(text={Text("查看转写文字")},onClick={menu=null;transcript=row})
                         DropdownMenuItem(text={Text("查看上传详情")},onClick={menu=null;details=row})
                         if(status=="待重试"&&row.local!=null)DropdownMenuItem(text={Text("重试上传")},onClick={menu=null;SyncWorker.enqueue(context,row.local.id,true)})
                         if(status!="已撤回")DropdownMenuItem(text={Text(if(pending(row))"重试撤回" else "撤回上传",color=MaterialTheme.colorScheme.error)},onClick={menu=null;withdrawing=row})
@@ -62,12 +64,14 @@ private data class UploadRow(val target:Pairing,val record:JSONObject,val local:
                     if(row.target.groupParents().isNotBlank())Text(row.target.groupParents(),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(row.record.optString("createdAt").replace('T',' ').take(16),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(status,style=MaterialTheme.typography.labelLarge,color=if(status in setOf("已撤回","等待撤回"))MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+                    if(status!="已撤回")TextButton(onClick={transcript=row}){Text("查看转写文字")}
                     if(status=="上传中")LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
                     if(status=="已撤回")Text(if(row.local!=null&&!row.local.localAudioRemoved)"本地音频保留" else "服务器副本已撤回",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 };HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
             }
         }
     }
+    transcript?.let{row->CaptureTranscriptDialog(row.target,row.id,tasks){transcript=null}}
     details?.let{row->AlertDialog(onDismissRequest={details=null},title={Text("上传详情")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){Text(row.record.optString("title"));Text("目标组：${row.target.groupLabel()}");Text("状态：${label(row)}");row.local?.error?.let{Text(it,color=MaterialTheme.colorScheme.error)};Text(if(row.local!=null&&!row.local.localAudioRemoved)"手机上仍有原始音频。" else "此记录来自服务器上传历史。")}},confirmButton={TextButton(onClick={details=null}){Text("关闭")}})}
     withdrawing?.let{row->AlertDialog(onDismissRequest={withdrawing=null},title={Text("撤回这次上传？")},text={Text("服务器上的这份音频将被删除。手机原始音频保留，之后可重新选择组上传。离线时会等待网络恢复。")},confirmButton={TextButton(onClick={tasks.run{val local=repo.entries.value.firstOrNull{it.remoteId==row.id};check(local?.isDraft!=true){"请先结束录音，再撤回上传。"};queueWithdrawal(context,row.target,row.id,local?.id);withdrawing=null;tick++;tasks.message("已请求撤回，完成后会更新记录。")}}){Text("撤回上传")}},dismissButton={TextButton(onClick={withdrawing=null}){Text("取消")}})}
 }

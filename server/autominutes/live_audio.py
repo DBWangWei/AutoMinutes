@@ -65,6 +65,7 @@ def erase_capture(store, cid):
     capture_event(store,value,"deleted")
     store.db.execute("UPDATE captures SET data=? WHERE id=?",(json.dumps(value),str(cid)))
     store.db.execute("DELETE FROM capture_feedback WHERE capture_id=?",(str(cid),))
+    store.db.execute('DELETE FROM capture_transcripts WHERE capture_id=?',(str(cid),))
     shutil.rmtree(store.directory / "captures" / str(UUID(str(cid))),ignore_errors=True)
 
 
@@ -76,6 +77,9 @@ def install_live_audio(router, store, member, owner_credential, owned):
         store.db.executescript('''CREATE TABLE IF NOT EXISTS capture_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,
           space_id TEXT NOT NULL,capture_id TEXT NOT NULL,kind TEXT NOT NULL,part_index INTEGER,created TEXT NOT NULL);
           CREATE INDEX IF NOT EXISTS capture_event_space ON capture_events(space_id,seq);''')
+
+    from .capture_transcripts import install
+    install(router,store,member,owner_credential,owned)
 
     reader, read_owned = install_agent_context(router, store, owner_credential, owned)
 

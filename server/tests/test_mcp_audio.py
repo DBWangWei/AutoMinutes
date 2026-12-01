@@ -37,15 +37,17 @@ def test_mcp_teacher_scope_download_revocation_and_changes(tmp_path):
             return result.json()['result']
         hello=rpc('initialize',{'protocolVersion':'2025-03-26','capabilities':{},'clientInfo':{'name':'test','version':'1'}})
         assert hello.status_code==200,hello.text
-        assert len(rpc('tools/list').json()['result']['tools'])==5
+        assert {t['name'] for t in rpc('tools/list').json()['result']['tools']}=={'list_groups','list_recordings','get_recording','get_audio','get_changes','get_transcript'}
         response=call('list_groups');assert 'structuredContent' in response,response
         groups=response['structuredContent']['groups']
         assert {g['id'] for g in groups}=={root['id'],group2['id']}
         records=call('list_recordings')['structuredContent']
         assert records['recordings'][0]['id']==cid
         assert call('get_recording',{'recording_id':cid})['structuredContent']['parts'][0]['sha256']==hashlib.sha256(payload).hexdigest()
+        assert call('get_transcript',{'recording_id':cid})['structuredContent']['status']=='awaiting_upload'
         bobheaders={**headers,'Authorization':'Bearer '+b['token']}
         assert call('get_recording',{'recording_id':cid},bobheaders)['isError']
+        assert call('get_transcript',{'recording_id':cid},bobheaders)['isError']
         assert call('list_recordings',{'group_id':root['id']},bobheaders)['isError']
         assert rpc('tools/list',auth={'Accept':headers['Accept']}).status_code==401
         assert rpc('tools/list',auth={**headers,'Origin':'https://evil.example'}).status_code==403
