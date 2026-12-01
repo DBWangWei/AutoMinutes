@@ -55,7 +55,7 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
     fun message(value: String){scope.launch {snack.showSnackbar(value)}}
 }
 @Composable fun Page(content: @Composable ColumnScope.()->Unit){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),verticalArrangement=Arrangement.spacedBy(18.dp),content=content)}
-@Composable fun Heading(text: String){Text(text,fontSize=26.sp,lineHeight=32.sp,fontWeight=FontWeight.SemiBold)}
+@Composable fun Heading(text: String){Text(text,fontSize=30.sp,lineHeight=36.sp,fontWeight=FontWeight.SemiBold)}
 @Composable fun Notice(text: String){Surface(color=MaterialTheme.colorScheme.surfaceVariant,shape=RoundedCornerShape(8.dp)){Text(text,Modifier.padding(14.dp),style=MaterialTheme.typography.bodyMedium)}}
 @Composable fun MultipleSpeakers(checked: Boolean,changed:(Boolean)->Unit){Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked,changed);Text("多人录音")}}
 
@@ -114,7 +114,7 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
     val chosen=entries.filter {it.id in selected&&it.canUpload}
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal=24.dp).padding(top=8.dp,bottom=8.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Heading("录音");if(selecting)TextButton(onClick={selecting=false;selected=emptySet()}){Text("取消")}else Box{TextButton(onClick={menu=true}){Text("⋮")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){DropdownMenuItem(text={Text("选择音频")},onClick={menu=false;selecting=true});DropdownMenuItem(text={Text("导入音频")},onClick={menu=false;importer.launch(arrayOf("audio/*"))});DropdownMenuItem(text={Text("搜索录音")},onClick={menu=false;searching=!searching;query=""})}}}
+            Row(Modifier.fillMaxWidth().heightIn(min=AppLayout.headerHeight),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Heading("录音");if(selecting)TextButton(onClick={selecting=false;selected=emptySet()}){Text("取消")}else Box{IconButton(modifier=Modifier.size(AppLayout.actionSlot),onClick={menu=true}){ActionGlyph("more","录音菜单")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){DropdownMenuItem(text={Text("选择音频")},onClick={menu=false;selecting=true});DropdownMenuItem(text={Text("导入音频")},onClick={menu=false;importer.launch(arrayOf("audio/*"))});DropdownMenuItem(text={Text("搜索录音")},onClick={menu=false;searching=!searching;query=""})}}}
             if(searching)OutlinedTextField(query,{query=it},placeholder={Text("搜索录音…")},singleLine=true,modifier=Modifier.fillMaxWidth())
             if(active)TextButton(onClick=onRecord){Text("● 正在录音 · 返回录音")}
         }
@@ -124,7 +124,7 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
                 Row(Modifier.fillMaxWidth().combinedClickable(onLongClick={if(e.canUpload){selecting=true;selected=selected+e.id}},onClick={if(selecting) {if(e.canUpload)selected=if(e.id in selected)selected-e.id else selected+e.id} else onOpen(e.id)}).padding(vertical=18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
                     if(selecting)Checkbox(e.id in selected,onCheckedChange={selected=if(it)selected+e.id else selected-e.id},enabled=e.canUpload)else Surface(shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.primaryContainer,modifier=Modifier.size(40.dp)){Box(contentAlignment=Alignment.Center){Text("▶",color=MaterialTheme.colorScheme.primary)}}
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(e.title,style=MaterialTheme.typography.titleMedium,maxLines=2);Text("${formatTime(e.durationMs)} · ${e.createdAt.take(10)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);if(e.isDraft||e.deletePending||(e.error!=null&&!e.audioVerified&&!e.isLocalOnly))Text(if(e.isDraft)"待保存" else if(e.deletePending)"等待撤回" else "上传待重试",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)}
-                    if(!selecting)Text("›",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    if(!selecting)Box(Modifier.size(AppLayout.actionSlot),contentAlignment=Alignment.Center){ActionGlyph("next")}
                 };HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
             }
         }
