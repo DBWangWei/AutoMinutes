@@ -2,7 +2,14 @@
 
 AutoMinutes provides a read-only Streamable HTTP MCP server using the official
 MCP Python SDK. It does not transcribe, summarize, select interests, or send alerts.
-Each teacher creates their own credential in **account → Agent / MCP 接入**.
+Open **Agent / MCP 接入** directly in the teacher sidebar (or the mobile header).
+Choose **生成并复制给 Agent** to create a named credential and copy a setup prompt
+containing the endpoint, credential, and public certificate. Give it only to the
+Agent you authorize. The prompt asks the Agent to persist client configuration
+and verify with list_groups/list_recordings, without starting audio analysis.
+If clipboard access is denied, the page selects the prompt for manual copying.
+The secret-bearing prompt is cleared when the dialog closes; it is not stored in
+browser storage and cannot be reconstructed from the server token hash.
 Credentials include all groups owned by that teacher, their subgroups, and future
 groups. Credentials can be named and revoked individually. Tokens are stored as
 hashes; their full values are shown only on creation. Teacher passwords are not

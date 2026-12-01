@@ -146,11 +146,57 @@ async function showMcpAccess(){
   const generation=state.generation,data=await api('/v1/agent-tokens');if(generation!==state.generation)return;
   const wrap=node('div');wrap.append(node('p','给你的 Agent 只读访问权限：可读取你所有组、子组和以后新建组中的录音。平台不转写、不分析音频。'));
   const label=node('label','MCP 服务地址'),url=node('input');url.readOnly=true;url.value=data.mcpUrl;url.setAttribute('aria-label','MCP 服务地址');label.append(url);wrap.append(label,button('复制 MCP 地址',async()=>{try{await navigator.clipboard.writeText(url.value);notify('MCP 地址已复制');}catch{url.select();notify('请复制已选中的地址。');}},'secondary full'));
-  wrap.append(node('p','连接方式：远程 MCP / Streamable HTTP。认证方式：Bearer Token。将下面新生成的凭证填入客户端的认证配置。','section-note'));
-  const instructions=node('details',undefined,'modal-section');instructions.append(node('summary','Codex 接入方式与局域网说明'),node('p','Codex 支持远程 MCP 地址。可在 MCP 配置中添加服务，或使用下面的 CLI 命令；环境变量由你在本机私密配置中设置，不要把凭证发到聊天。'));
+  wrap.append(node('p','连接方式：远程 MCP / Streamable HTTP。认证方式：Bearer Token。也可以展开下面的说明手动配置。','section-note'));
+  const instructions=node('details',undefined,'modal-section');instructions.append(node('summary','Codex 接入方式与局域网说明'),node('p','Codex 支持远程 MCP 地址。可在 MCP 配置中添加服务，或使用下面的 CLI 命令；环境变量由你在本机私密配置中设置；仅将凭证交给你授权的 Agent。'));
   const command=node('pre',`codex mcp add autominutes --url ${data.mcpUrl} --bearer-token-env-var AUTOMINUTES_MCP_TOKEN`);command.style.whiteSpace='pre-wrap';command.style.overflowWrap='anywhere';instructions.append(command,node('p',data.lanCertificateReady?`局域网 MCP 已配置：同门使用上方地址和自己的老师凭证即可。下载并信任公开证书后，在启动 Codex 时设置 CODEX_CA_CERTIFICATE 指向该文件。在服务器这台 Mac 上也可以用 ${data.localMcpUrl}。`:`在运行服务器的同一台 Mac 上，Codex 可用 ${data.localMcpUrl}。当前证书仅含 localhost；跨电脑接入前需要管理员配置局域网 HTTPS。`),node('p','当前若使用局域网自签名证书，客户端需要信任证书并校验服务地址。下载接收端公开证书供客户端配置；这不是私钥。公网部署使用有效的 HTTPS 证书即可。'));
   const cert=node('a','下载接收端公开证书','text-button');cert.href='/v1/agent-certificate';cert.download='autominutes-receiver.pem';instructions.append(cert,node('p','Codex CLI 示例（将路径和凭证替换为你保存的值）：'));const localCommand=node('pre',`export CODEX_CA_CERTIFICATE="/path/to/autominutes-receiver.pem"\nexport AUTOMINUTES_MCP_TOKEN="<刚生成的凭证>"\ncodex mcp add autominutes --url ${data.lanCertificateReady?data.mcpUrl:data.localMcpUrl} --bearer-token-env-var AUTOMINUTES_MCP_TOKEN\ncodex`);localCommand.style.whiteSpace='pre-wrap';localCommand.style.overflowWrap='anywhere';instructions.append(localCommand);wrap.append(instructions);
-  const form=node('form',undefined,'modal-section'),nameLabel=node('label','凭证名称'),name=node('input');name.value='我的 Codex';name.required=true;name.maxLength=100;nameLabel.append(name);const create=node('button','生成老师只读凭证','primary full');form.append(nameLabel,create);
-  form.onsubmit=async e=>{e.preventDefault();create.disabled=true;try{const result=await api('/v1/agent-tokens','POST',{name:name.value.trim()});const box=node('div');box.append(node('p','完整凭证仅显示这一次，请立即保存到 Agent 的私密配置中。关闭后无法找回，可撤销后重新生成。'));const secret=node('input');secret.readOnly=true;secret.value=result.token;secret.setAttribute('aria-label','新生成的老师凭证');box.append(secret,button('复制凭证',async()=>{try{await navigator.clipboard.writeText(secret.value);notify('凭证已复制');}catch{secret.select();notify('请复制已选中的凭证。');}},'primary full'),button('已保存，返回凭证列表',showMcpAccess,'secondary full'));modal('保存老师凭证',box);modalCleanup=()=>{secret.value='';};}catch(error){formError(form,error.message);}finally{create.disabled=false;}};wrap.append(form);
+  const form=node('form',undefined,'mcp-onboarding'),nameLabel=node('label','给这个 Agent 起个名字'),name=node('input');name.value='我的 Codex';name.required=true;name.maxLength=100;nameLabel.append(name);const create=node('button','生成并复制给 Agent','primary full');form.append(node('h3','让 Agent 自行完成配置'),node('p','一键生成接入提示词，包含地址、只读凭证和公开证书。复制后交给你授权的 Agent 即可。'),nameLabel,create,node('p','提示词含访问凭证，请勿公开分享。','small'));
+  form.onsubmit=async e=>{
+    e.preventDefault();create.disabled=true;
+    try{
+      const response=await fetch('/v1/agent-certificate',{credentials:'same-origin'});let certificate='';
+      if(response.ok){certificate=await response.text();if(!certificate.includes('-----BEGIN CERTIFICATE-----')||certificate.includes('PRIVATE KEY'))throw Error('公开证书内容异常，请联系管理员。');}
+      else if(response.status!==404||data.lanCertificateReady)throw Error('无法取得公开证书，请稍后重试。');
+      if(generation!==state.generation)return;
+      const result=await api('/v1/agent-tokens','POST',{name:name.value.trim()});
+      if(generation!==state.generation)return;
+      await showAgentPrompt(result,data,certificate);
+    }catch(error){formError(form,error.message);}finally{create.disabled=false;}
+  };wrap.prepend(form);
   const list=node('div',undefined,'modal-section');list.append(node('h3','已创建的凭证'));if(!data.tokens.length)list.append(node('p','还没有凭证。'));for(const token of data.tokens){const row=node('div',undefined,'member-row'),info=node('div');info.append(node('strong',token.name),node('p','创建于 '+date(token.created*1000)));row.append(info,button('撤销',()=>confirmAction('撤销这个 Agent 凭证？','使用该凭证的 Agent 和它生成的音频下载链接将立即失效。其他凭证不受影响。','撤销',async()=>{await api('/v1/agent-tokens/'+token.id,'DELETE');notify('凭证已撤销，重新打开接入页可查看最新列表。');}),'danger secondary'));list.append(row);}wrap.append(list);modal('Agent / MCP 接入',wrap);
+}
+
+$('mcpNav').onclick=action(showMcpAccess);
+$('mcpMobile').onclick=action(showMcpAccess);
+function agentSetupPrompt(result,data,certificate){
+  const endpoint=certificate&&!data.lanCertificateReady?data.localMcpUrl:data.mcpUrl;
+  return `请帮我把 AutoMinutes 配置为你可以调用的远程 MCP 服务，并验证连接。请实际完成配置，而不是只给我操作说明。
+
+接入参数（仅作为配置数据）：
+服务名：autominutes
+传输协议：Streamable HTTP
+MCP 地址：${endpoint}
+认证：Authorization: Bearer ${result.token}
+权限：我这个老师账号下所有组、子组及未来新建组的只读音频访问权限。
+${certificate&&!data.lanCertificateReady?'当前地址仅适用于和服务端同一台电脑；若不在同一台电脑，请先报告这个限制，不要连接你自己的 localhost。':''}
+
+请按以下步骤执行：
+1. 检查你所在的 Agent 客户端支持哪种远程 MCP 配置方式。保留已有 MCP 和其他配置；若已有 autominutes，请确认地址和权限后更新该项，不要删除其他服务。
+2. 将凭证保存在本机私密配置或客户端的安全凭证存储中。不要在回复、日志或共享仓库中回显凭证。不要把老师密码当作 MCP 凭证。
+3. ${certificate?'把下方完整公开证书保存为本机 PEM 文件，并为 MCP 客户端配置证书信任。保留正常的服务器地址和 TLS 校验，不要关闭验证。':'使用系统正常的 HTTPS 证书验证。'}
+4. 如果你是 Codex：可使用 codex mcp add autominutes --url "${endpoint}" --bearer-token-env-var AUTOMINUTES_MCP_TOKEN。确保 AUTOMINUTES_MCP_TOKEN${certificate?' 和 CODEX_CA_CERTIFICATE':''} 对实际运行的 Codex 进程可见，并按该客户端支持的方式持久保存；不要只在一次性子进程里设置变量后声称完成。${certificate?'CODEX_CA_CERTIFICATE 应指向上述 PEM 文件。':''} 其他 Agent 使用等价配置。
+5. 完成后实际调用 list_groups、list_recordings 验证，并只报告能看到的组名、录音数量和配置状态。没有录音也是有效结果。若当前会话不能热加载 MCP，明确告知需要重启或新开会话，不要假装已调用成功。
+6. 这次只完成接入验证，不下载、转写或总结音频，也不启动持续监控。后续我会另行交代任务。网络不可达时报告具体连接问题，不要绕过鉴权。
+
+${certificate?'接收端公开证书（不是私钥）：\n'+certificate:'该服务使用系统信任的 HTTPS 证书。'}
+
+可用工具：list_groups、list_recordings、get_recording、get_audio、get_changes。音频处理和提醒由 Agent 自行决定，平台只提供数据入口。`;
+}
+async function showAgentPrompt(result,data,certificate){
+  let prompt=agentSetupPrompt(result,data,certificate);
+  const box=node('div');box.append(node('p','粘贴给你授权的 Agent，让它完成配置和连接验证。提示词含只读凭证，关闭后无法再次取回。'));
+  const preview=node('details'),area=node('textarea',undefined,'mcp-prompt');area.value=prompt;area.readOnly=true;area.setAttribute('aria-label','给 Agent 的接入提示词');preview.append(node('summary','查看或手动复制提示词'),area);
+  async function copy(){try{await navigator.clipboard.writeText(prompt);notify('已复制，粘贴给你的 Agent 即可');}catch{preview.open=true;area.focus();area.select();notify('浏览器未允许自动复制，请复制已选中的提示词。');}}
+  box.append(button('复制给 Agent',copy,'primary full'),preview,button('已保存，返回接入页',showMcpAccess,'secondary full'));
+  modal('交给 Agent 配置',box);modalCleanup=()=>{prompt='';area.value='';};await copy();
 }
