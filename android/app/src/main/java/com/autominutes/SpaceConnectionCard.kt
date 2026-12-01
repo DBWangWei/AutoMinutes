@@ -46,7 +46,7 @@ import kotlinx.coroutines.withContext
     suspend fun refresh(){
         val updated=groups.map {group->
             try {val value=withContext(Dispatchers.IO){Api(group).request("GET","/v1/spaces/membership")};val target=group.copy(spaceTitle=value.getString("path"),groupName=null,discussionTitle=null,teacherName=value.stringOrNull("teacherName"),memberStatus=value.getString("status"));registry.update(target);statuses=statuses-(group.token);target}
-            catch(_:Exception){statuses=statuses+(group.token to "暂时无法连接，显示上次成员状态");group}
+            catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;statuses=statuses+(group.token to membershipConnectionError(group,e));group}
         };groups=updated
     }
     LaunchedEffect(Unit){refresh()}
@@ -69,4 +69,20 @@ import kotlinx.coroutines.withContext
         Button(enabled=link.isNotBlank()&&!busy,onClick={tasks.run{busy=true;try{val target=withContext(Dispatchers.IO){Api.joinSpace(link,registry.all())};registry.add(target);groups=registry.all();link="";joining=false;tasks.message("已加入${target.groupTitle()}")}finally{busy=false}}},modifier=Modifier.fillMaxWidth().height(50.dp)){Text(if(busy)"正在加入…" else "加入组")}
         Text("加入新组不会退出已有的组。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(24.dp))
     }}
+}
+
+internal fun membershipConnectionError(group:Pairing,error:Exception):String {
+    val reason=when {
+        error is ApiException -> when(error.code){
+            401,403 -> "加入凭证未被服务器接受（HTTP ${error.code}）"
+            404 -> "服务器没有此接口（HTTP 404）"
+            else -> "服务器返回错误（HTTP ${error.code}）"
+        }
+        generateSequence<Throwable>(error){it.cause}.any {it is javax.net.ssl.SSLException||it is java.security.cert.CertificateException} -> "证书验证失败，请核对服务器地址和邀请链接"
+        error is java.net.SocketTimeoutException -> "连接超时"
+        error is java.net.ConnectException -> "无法连接此地址"
+        error is java.net.UnknownHostException -> "无法解析服务器地址"
+        else -> "刷新失败（${error.javaClass.simpleName}）"
+    }
+    return "$reason\n当前地址：https://${group.host}:${group.port}\n当前显示的是上次成员状态。"
 }
