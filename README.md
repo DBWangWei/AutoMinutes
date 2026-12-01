@@ -24,6 +24,8 @@ recording. Transcription, speaker separation and interpretation belong downstrea
   part offsets, hashes and feedback citations. Agent feedback is producer-supplied;
   the service does not invent summaries or student confusion.
 
+For Codex and other MCP clients, see [teacher audio MCP](docs/mcp.md).
+
 For raw audio access from any Agent, see [HTTP audio access](docs/audio-access.md).
 
 A [reference Agent consumer](docs/agent-consumer.md) supports local transcription

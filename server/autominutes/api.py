@@ -13,6 +13,7 @@ from .body_limit import BodyLimitMiddleware
 from .accounts import install_accounts
 from .spaces import install_spaces
 from .dashboard import install_dashboard
+from .mcp_audio import install_mcp
 from .models import CleanupInput, EntryInput, JobCommandInput, PairInput, RevisionInput, SpeakerInput
 from .pipeline import Engine
 from .providers import LocalProviders
@@ -28,7 +29,8 @@ def create_app(data_dir=None, *, providers=None, start_worker=True, pairing_code
     async def lifespan(app):
         if start_worker:
             engine.start()
-        yield
+        async with app.state.mcp.session_manager.run():
+            yield
         engine.close()
 
     app = FastAPI(title="AutoMinutes", version=__version__, lifespan=lifespan,
@@ -157,4 +159,5 @@ def create_app(data_dir=None, *, providers=None, start_worker=True, pairing_code
 
     install_dashboard(app, account_owner)
     install_spaces(app, store, account_owner)
+    app.state.mcp = install_mcp(app, store)
     return app

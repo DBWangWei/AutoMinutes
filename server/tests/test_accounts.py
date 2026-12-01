@@ -1,3 +1,4 @@
+from contextlib import closing
 import hashlib
 import time
 from uuid import uuid4
@@ -17,7 +18,7 @@ def register(client,name):
 def test_teacher_accounts_own_their_groups_and_audio(tmp_path):
     app=create_app(tmp_path,start_worker=False)
     app.state.connection={'origin':'https://school.example','fingerprint':None}
-    with TestClient(app,base_url='https://school.example') as alice, TestClient(app,base_url='https://school.example') as bob, TestClient(app) as student:
+    with TestClient(app,base_url='https://school.example') as alice, closing(TestClient(app,base_url='https://school.example')) as bob, closing(TestClient(app)) as student:
         a=register(alice,'TeacherA');register(bob,'TeacherB')
         assert a['user']['username']=='teachera'
         group=alice.post('/v1/spaces',json={'title':'Private lab'}).json();root='/v1/spaces/'+group['id']
@@ -47,7 +48,7 @@ def test_teacher_accounts_own_their_groups_and_audio(tmp_path):
 
 def test_sessions_csrf_expiry_logout_and_password_change(tmp_path):
     app=create_app(tmp_path,start_worker=False)
-    with TestClient(app,base_url='https://school.example') as client, TestClient(app,base_url='https://school.example') as other:
+    with TestClient(app,base_url='https://school.example') as client, closing(TestClient(app,base_url='https://school.example')) as other:
         data=register(client,'teacher');cookie=client.cookies.get(COOKIE)
         row=app.state.service.db.execute('SELECT * FROM teachers').fetchone()
         assert row['password_hash'].startswith('scrypt$') and PASSWORD not in row['password_hash']
@@ -78,7 +79,7 @@ def test_sessions_csrf_expiry_logout_and_password_change(tmp_path):
 def test_registration_limits_and_legacy_claim(tmp_path):
     app=create_app(tmp_path,start_worker=False)
     receiver=app.state.service.receiver_token()
-    with TestClient(app) as old, TestClient(app) as first, TestClient(app) as second:
+    with TestClient(app) as old, closing(TestClient(app)) as first, closing(TestClient(app)) as second:
         old.headers['Authorization']='Bearer '+receiver
         group=old.post('/v1/spaces',json={'title':'Existing group'}).json()
         member=old.post('/v1/spaces/join',json={'invitation':group['groups'][0]['invitation'],'deviceName':'existing phone'}).json()

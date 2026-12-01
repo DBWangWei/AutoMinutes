@@ -1,3 +1,4 @@
+from contextlib import closing
 import hashlib
 import io
 import json
@@ -10,7 +11,7 @@ from test_accounts import register
 
 def test_stable_invites_rotation_and_existing_membership(tmp_path):
     app=create_app(tmp_path,start_worker=False)
-    with TestClient(app) as teacher, TestClient(app) as student:
+    with TestClient(app) as teacher, closing(TestClient(app)) as student:
         register(teacher,'teacher')
         group=teacher.post('/v1/spaces',json={'title':'Lab'}).json()
         root='/v1/spaces/'+group['id'];original=group['groups'][0]['invitation']
@@ -32,7 +33,7 @@ def test_stable_invites_rotation_and_existing_membership(tmp_path):
 
 def test_incremental_events_archive_and_scoped_parent_library(tmp_path):
     app=create_app(tmp_path,start_worker=False)
-    with TestClient(app) as teacher, TestClient(app) as student, TestClient(app) as other:
+    with TestClient(app) as teacher, closing(TestClient(app)) as student, closing(TestClient(app)) as other:
         register(teacher,'teacher');register(other,'other')
         parent=teacher.post('/v1/spaces',json={'title':'Course'}).json()
         group=teacher.post('/v1/spaces',json={'title':'Discussion','parentId':parent['id']}).json()
@@ -68,7 +69,7 @@ def test_incremental_events_archive_and_scoped_parent_library(tmp_path):
             assert archive.read('part-0000.m4a')==payload
             assert json.loads(archive.read('manifest.json'))['id']==cid
         token=teacher.post(root+'/agent-token').json()['agentToken'];agent={'Authorization':'Bearer '+token}
-        with TestClient(app) as consumer:
+        with closing(TestClient(app)) as consumer:
             assert consumer.get(root+'/events?follow=false',headers=agent).status_code==200
             assert consumer.get(root+'/context?includeChildren=true',headers=agent).status_code==403
             teacher.delete(root+'/agent-tokens')
@@ -82,7 +83,7 @@ def test_incremental_events_archive_and_scoped_parent_library(tmp_path):
 
 def test_agent_discovery_is_read_only_and_group_scoped(tmp_path):
     app=create_app(tmp_path,start_worker=False)
-    with TestClient(app) as teacher, TestClient(app) as agent:
+    with TestClient(app) as teacher, closing(TestClient(app)) as agent:
         register(teacher,'teacher')
         group=teacher.post('/v1/spaces',json={'title':'VLDB'}).json()
         other=teacher.post('/v1/spaces',json={'title':'Private'}).json()
