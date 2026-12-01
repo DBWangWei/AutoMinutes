@@ -69,3 +69,26 @@ def test_delete_during_stream_does_not_restore_audio(tmp_path):
         assert c.put(root+'/parts/0',headers=student,content=chunks()).status_code==410
         assert c.get(root,headers=student).status_code==410
         assert not list((tmp_path/'captures'/cid).glob('*.m4a'))
+
+
+def test_leave_keeps_history_blocks_upload_and_rejoin_restores_identity(tmp_path):
+    app=create_app(tmp_path,start_worker=False,pairing_code='receiver')
+    with TestClient(app) as c:
+        owner={'Authorization':'Bearer '+c.post('/v1/pair',json={'code':'receiver','deviceName':'teacher'}).json()['deviceToken']}
+        group=c.post('/v1/spaces',headers=owner,json={'title':'Meeting'}).json()
+        invite=group['groups'][0]['invitation']
+        joined=c.post('/v1/spaces/join',json={'invitation':invite,'deviceName':'phone'}).json()
+        member={'Authorization':'Bearer '+joined['deviceToken']}
+        capture={'id':str(uuid4()),'title':'Recorded','createdAt':'2026-12-01T00:00:00Z'}
+        assert c.post('/v1/spaces/captures',headers=member,json=capture).status_code==200
+        assert c.post('/v1/spaces/membership/leave',headers=member).status_code==409
+        assert c.delete('/v1/spaces/captures/'+capture['id'],headers=member).status_code==200
+        assert c.post('/v1/spaces/membership/leave',headers=member).status_code==200
+        assert c.get('/v1/spaces/membership',headers=member).json()['status']=='left'
+        assert len(c.get('/v1/spaces/members/me/captures',headers=member).json()['captures'])==1
+        capture['id']=str(uuid4())
+        assert c.post('/v1/spaces/captures',headers=member,json=capture).status_code==403
+        resumed=c.post('/v1/spaces/join',json={'invitation':invite,'deviceName':'phone','resumeTokens':[joined['deviceToken']]}).json()
+        assert resumed['memberId']==joined['memberId']
+        assert c.get('/v1/spaces/membership',headers=member).json()['status']=='joined'
+        assert c.post('/v1/spaces/captures',headers=member,json=capture).status_code==200

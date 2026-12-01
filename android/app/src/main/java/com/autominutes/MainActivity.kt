@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class,androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.autominutes
 
 import android.Manifest
@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -59,21 +61,25 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
 @Composable fun AutoMinutes(incomingUri: String?,onInvitationConsumed:()->Unit) {
     val context=LocalContext.current;val repo=remember {Repository.get(context)}
     val entries by repo.entries.collectAsStateWithLifecycle();val capture by RecordingService.state.collectAsStateWithLifecycle()
+    var groupDetail by remember {mutableStateOf(false)}
     var tab by remember {mutableStateOf("recordings")};var selected by remember {mutableStateOf<String?>(null)}
-    var showCapture by remember {mutableStateOf(false)};var recordingOptions by remember {mutableStateOf(false)};var liveDestination by remember {mutableStateOf(false)}
+    var showCapture by remember {mutableStateOf(false)};var syncTarget by remember {mutableStateOf<Pairing?>(null)};var liveDestination by remember {mutableStateOf(false)}
     var pendingTarget by remember {mutableStateOf<Pairing?>(null)};var pendingLive by remember {mutableStateOf(false)}
+    val screenStates=rememberSaveableStateHolder()
     val snack=remember {SnackbarHostState()};val scope=rememberCoroutineScope();val tasks=remember {UiTasks(scope,snack)}
     val audio=remember {AudioPlayer(context).also {it.onError=tasks::message}}
     DisposableEffect(Unit){onDispose {audio.stop()}}
-    LaunchedEffect(Unit){RecordingService.recover(context);entries.filterNot {it.isDraft||it.isLocalOnly}.forEach {SyncWorker.enqueue(context,it.id)}}
+    LaunchedEffect(Unit){RecordingService.recover(context);entries.filterNot {it.isDraft||it.isLocalOnly||it.audioVerified}.forEach {SyncWorker.enqueue(context,it.id)}}
     LaunchedEffect(incomingUri){if(incomingUri!=null){tab="groups";selected=null;showCapture=false}}
     LaunchedEffect(selected,tab,showCapture){audio.stop()}
+    LaunchedEffect(capture.id){if(capture.id!=null)syncTarget=null}
     LaunchedEffect(capture.id,capture.stopping){if(showCapture&&capture.id==null){entries.firstOrNull {it.status=="review"}?.let {selected=it.id};showCapture=false}}
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){result ->
         if(result[Manifest.permission.RECORD_AUDIO]==true||ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){RecordingService.start(context,pendingLive,pendingTarget);showCapture=true}else tasks.message("请允许麦克风权限后开始录音。")
     }
     fun start(target: Pairing?){
-        pendingTarget=target;pendingLive=target!=null;recordingOptions=false;liveDestination=false;selected=null
+        if(target!=null&&GroupMemberships(context).all().none {it.token==target.token&&it.memberStatus=="joined"}){syncTarget=null;tasks.message("目标组已不可用，请重新选择。");return}
+        pendingTarget=target;pendingLive=target!=null;liveDestination=false;selected=null
         val wanted=buildList {add(Manifest.permission.RECORD_AUDIO);if(Build.VERSION.SDK_INT>=33)add(Manifest.permission.POST_NOTIFICATIONS)}
         if(wanted.any {ContextCompat.checkSelfPermission(context,it)!=PackageManager.PERMISSION_GRANTED})permission.launch(wanted.toTypedArray())
         else {RecordingService.start(context,pendingLive,pendingTarget);showCapture=true}
@@ -81,62 +87,54 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
     BackHandler(enabled=selected!=null||showCapture){selected=null;showCapture=false}
     Scaffold(containerColor=MaterialTheme.colorScheme.background,
         topBar={if(selected!=null||showCapture)TopAppBar(title={Text(if(showCapture) "录音" else "录音详情",style=MaterialTheme.typography.titleMedium)},navigationIcon={TextButton(onClick={selected=null;showCapture=false}){Text("‹ 返回")}})},
-        bottomBar={if(!showCapture)NavigationBar(containerColor=Color.White,tonalElevation=0.dp){listOf("recordings" to "录音","groups" to "组","uploads" to "上传").forEach {(key,label)->NavigationBarItem(selected=tab==key&&selected==null,onClick={tab=key;selected=null},icon={NavGlyph(key)},label={Text(label)})}}},
+        bottomBar={if(!showCapture&&selected==null&&!(tab=="groups"&&groupDetail))NavigationBar(containerColor=Color.White,tonalElevation=0.dp){listOf("recordings" to "录音","groups" to "组").forEach {(key,label)->NavigationBarItem(selected=tab==key&&selected==null,onClick={tab=key;selected=null},icon={NavGlyph(key)},label={Text(label)})}}},
         snackbarHost={SnackbarHost(snack)}) {padding -> Box(Modifier.padding(padding)) {
         val entry=entries.find {it.id==selected}
-        when {
+        screenStates.SaveableStateProvider("$tab/${selected ?: "list"}"){when {
             showCapture&&capture.id!=null -> CaptureScreen(capture,repo)
             entry?.status=="review" -> ReviewScreen(entry,repo,audio,tasks){selected=it}
             entry!=null -> RecordingDetail(entry,repo,audio,tasks){selected=null}
-            tab=="groups" -> SpaceConnectionCard(incomingUri,tasks,onInvitationConsumed,entries,repo)
-            tab=="uploads" -> UploadHistoryScreen(entries,repo,tasks)
+            tab=="groups" -> SpaceConnectionCard(incomingUri,tasks,onInvitationConsumed,entries,repo,onPrepareRecording={syncTarget=it;tab="recordings"},onDetailVisible={groupDetail=it})
             else -> LocalRecordingsScreen(entries,repo,tasks,onOpen={selected=it},onRecord={
                 val draft=entries.firstOrNull {it.isDraft}
-                if(capture.id!=null)showCapture=true else if(draft!=null)selected=draft.id else recordingOptions=true
-            },active=capture.id!=null)
-        }
+                if(capture.id!=null)showCapture=true else if(draft!=null)selected=draft.id else start(syncTarget)
+            },active=capture.id!=null,syncTarget=syncTarget,onSyncTarget={liveDestination=true})
+        }}
     }}
-    if(recordingOptions)ModalBottomSheet(onDismissRequest={recordingOptions=false}){Column(Modifier.padding(horizontal=24.dp),verticalArrangement=Arrangement.spacedBy(18.dp)){
-        Text("开始录音",style=MaterialTheme.typography.headlineSmall)
-        Text("默认保存在手机，结束后再决定是否上传。",color=MaterialTheme.colorScheme.onSurfaceVariant)
-        Button(onClick={start(null)},modifier=Modifier.fillMaxWidth().height(52.dp)){Text("仅在手机录音")}
-        OutlinedButton(onClick={recordingOptions=false;liveDestination=true},modifier=Modifier.fillMaxWidth().height(52.dp)){Text("选择组，边录边传")}
-        Spacer(Modifier.height(24.dp))
-    }}
-    if(liveDestination)GroupSelectionSheet(title="这次录音传到哪个组？",description="录音过程中持续上传，手机原始音频保留。",confirmText="开始录音并上传到",onDismiss={liveDestination=false},onSelected={start(it)})
+    if(liveDestination)SyncDestinationSheet(syncTarget,onDismiss={liveDestination=false},onSelected={syncTarget=it;liveDestination=false})
 }
 
-@Composable private fun LocalRecordingsScreen(entries: List<Entry>,repo: Repository,tasks: UiTasks,onOpen:(String)->Unit,onRecord:()->Unit,active:Boolean) {
+@Composable private fun LocalRecordingsScreen(entries: List<Entry>,repo: Repository,tasks: UiTasks,onOpen:(String)->Unit,onRecord:()->Unit,active:Boolean,syncTarget:Pairing?,onSyncTarget:()->Unit) {
     val context=LocalContext.current
     var query by remember {mutableStateOf("")};var selecting by remember {mutableStateOf(false)};var selected by remember {mutableStateOf(setOf<String>())};var uploadSheet by remember {mutableStateOf(false)};var busy by remember {mutableStateOf(false)}
+    var menu by remember {mutableStateOf(false)};var searching by remember {mutableStateOf(false)}
     val importer=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)tasks.run{val id=withContext(Dispatchers.IO){importAudio(context,repo,uri)};onOpen(id)}}
     val local=entries.filter {it.sourceRecordingId==null&&!it.localAudioRemoved&&it.title.contains(query,true)}
     val chosen=entries.filter {it.id in selected&&it.canUpload}
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal=24.dp).padding(top=28.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Heading("我的录音");TextButton(onClick={selecting=!selecting;selected=emptySet()}){Text(if(selecting)"取消" else "选择")}}
-            Text("保存在这部手机",color=MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedTextField(query,{query=it},placeholder={Text("搜索录音…")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Heading("录音");if(selecting)TextButton(onClick={selecting=false;selected=emptySet()}){Text("取消")}else Box{TextButton(onClick={menu=true}){Text("⋮")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){DropdownMenuItem(text={Text("选择音频")},onClick={menu=false;selecting=true});DropdownMenuItem(text={Text("导入音频")},onClick={menu=false;importer.launch(arrayOf("audio/*"))});DropdownMenuItem(text={Text("搜索录音")},onClick={menu=false;searching=!searching;query=""})}}}
+            if(searching)OutlinedTextField(query,{query=it},placeholder={Text("搜索录音…")},singleLine=true,modifier=Modifier.fillMaxWidth())
             if(active)TextButton(onClick=onRecord){Text("● 正在录音 · 返回录音")}
         }
         LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(horizontal=24.dp)) {
             if(local.isEmpty())item{Column(Modifier.fillMaxWidth().padding(vertical=48.dp),horizontalAlignment=Alignment.CenterHorizontally){Text(if(query.isBlank())"还没有录音" else "没有找到录音",style=MaterialTheme.typography.titleMedium);Text("可以开始录音，或导入已有音频。",color=MaterialTheme.colorScheme.onSurfaceVariant)}}
             items(local,key={it.id}){e->
-                Row(Modifier.fillMaxWidth().clickable {if(selecting) {if(e.canUpload)selected=if(e.id in selected)selected-e.id else selected+e.id} else onOpen(e.id)}.padding(vertical=18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
+                Row(Modifier.fillMaxWidth().combinedClickable(onLongClick={if(e.canUpload){selecting=true;selected=selected+e.id}},onClick={if(selecting) {if(e.canUpload)selected=if(e.id in selected)selected-e.id else selected+e.id} else onOpen(e.id)}).padding(vertical=18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
                     if(selecting)Checkbox(e.id in selected,onCheckedChange={selected=if(it)selected+e.id else selected-e.id},enabled=e.canUpload)else Surface(shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.primaryContainer,modifier=Modifier.size(40.dp)){Box(contentAlignment=Alignment.Center){Text("▶",color=MaterialTheme.colorScheme.primary)}}
-                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(e.title,style=MaterialTheme.typography.titleMedium,maxLines=2);Text("${formatTime(e.durationMs)} · ${e.createdAt.take(10)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(if(e.isLocalOnly)"仅本地" else if(e.isDraft)"待保存" else if(e.deletePending)"等待撤回" else if(e.audioVerified)"已上传" else "等待上传",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)}
-                    TextButton(onClick={onOpen(e.id)}){Text("详情")}
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(e.title,style=MaterialTheme.typography.titleMedium,maxLines=2);Text("${formatTime(e.durationMs)} · ${e.createdAt.take(10)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);if(e.isDraft||e.deletePending||(e.error!=null&&!e.audioVerified&&!e.isLocalOnly))Text(if(e.isDraft)"待保存" else if(e.deletePending)"等待撤回" else "上传待重试",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)}
+                    if(!selecting)Text("›",color=MaterialTheme.colorScheme.onSurfaceVariant)
                 };HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
             }
         }
         Column(Modifier.padding(horizontal=24.dp,vertical=14.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
             if(selecting)Button(onClick={uploadSheet=true},enabled=chosen.isNotEmpty()&&!busy,modifier=Modifier.fillMaxWidth().height(52.dp)){Text("上传所选（${chosen.size}）")}
-            else {Button(onClick=onRecord,modifier=Modifier.fillMaxWidth().height(52.dp)){Text(if(active) "返回录音" else "开始录音")};TextButton(onClick={importer.launch(arrayOf("audio/*"))}){Text("导入音频")}}
+            else {if(!active)Row(Modifier.fillMaxWidth().clickable(onClick=onSyncTarget).padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically){Text(if(syncTarget==null)"同步上传" else "同步上传到",modifier=Modifier.weight(1f));Text(syncTarget?.groupTitle()?:"关闭",color=if(syncTarget==null)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary);Text("  ›")};Button(onClick=onRecord,modifier=Modifier.fillMaxWidth().height(52.dp)){Text(if(active) "返回录音" else "开始录音")}}
         }
     }
     if(uploadSheet)GroupSelectionSheet(description="已选择 ${chosen.size} 条录音",onDismiss={uploadSheet=false},onSelected={target->
         val ids=chosen.map {it.id};uploadSheet=false;busy=true
-        tasks.run{try{withContext(Dispatchers.IO){ids.forEach {val deliveryId=requestDelivery(context,repo,it,target);SyncWorker.enqueue(context,deliveryId,true)}};selected=emptySet();selecting=false;tasks.message("已加入上传队列，可在「上传」页面查看。")}finally{busy=false}}
+        tasks.run{try{withContext(Dispatchers.IO){ids.forEach {val deliveryId=requestDelivery(context,repo,it,target);SyncWorker.enqueue(context,deliveryId,true)}};selected=emptySet();selecting=false;tasks.message("已加入上传队列，可在目标组中查看。")}finally{busy=false}}
     })
 }
 

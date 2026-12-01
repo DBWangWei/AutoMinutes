@@ -19,17 +19,27 @@ import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@Composable fun SpaceConnectionCard(incomingUri: String?,tasks: UiTasks,onInvitationConsumed:()->Unit,entries:List<Entry>,repo:Repository) {
+@Composable fun SpaceConnectionCard(incomingUri: String?,tasks: UiTasks,onInvitationConsumed:()->Unit,entries:List<Entry>,repo:Repository,onPrepareRecording:(Pairing)->Unit,onDetailVisible:(Boolean)->Unit) {
     val context=LocalContext.current;val registry=remember {GroupMemberships(context)}
     var groups by remember {mutableStateOf(registry.all())};var statuses by remember {mutableStateOf(mapOf<String,String>())}
     var joining by remember {mutableStateOf(false)};var link by remember {mutableStateOf("")};var busy by remember {mutableStateOf(false)}
+    var showLeft by remember {mutableStateOf(false)}
+    var groupMenu by remember {mutableStateOf(false)}
+    var leaving by remember {mutableStateOf(false)}
+    var adding by remember {mutableStateOf(false)}
+    var picking by remember {mutableStateOf(false)}
+    var chosen by remember {mutableStateOf(setOf<String>())}
     var openedGroup by remember {mutableStateOf<Pairing?>(null)}
+    DisposableEffect(openedGroup){onDetailVisible(openedGroup!=null);onDispose {onDetailVisible(false)}}
     BackHandler(enabled=openedGroup!=null){openedGroup=null}
     openedGroup?.let { group ->
         Column(Modifier.fillMaxSize()) {
-            TextButton(onClick={openedGroup=null},modifier=Modifier.padding(start=16.dp)){Text("‹ 我的组")}
-            UploadHistoryScreen(entries,repo,tasks,group)
+            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),horizontalArrangement=Arrangement.SpaceBetween){TextButton(onClick={openedGroup=null}){Text("‹ 我的组")};Box{TextButton(onClick={groupMenu=true}){Text("⋮")};DropdownMenu(expanded=groupMenu,onDismissRequest={groupMenu=false}){if(group.memberStatus!="left")DropdownMenuItem(text={Text("退出组",color=MaterialTheme.colorScheme.error)},onClick={groupMenu=false;leaving=true})}}}
+            UploadHistoryScreen(entries,repo,tasks,group,onAdd=if(group.memberStatus=="joined")({adding=true}) else null)
         }
+        if(leaving)AlertDialog(onDismissRequest={leaving=false},title={Text("退出${group.groupTitle()}？")},text={Text("已上传内容保留，仍可在已退出的组中查看和撤回。本地录音不会删除。")},confirmButton={TextButton(onClick={tasks.run{check(entries.none {it.destinationId==group.spaceId&&!it.isLocalOnly&&(!it.audioVerified||it.deletePending)}){"请先完成或撤回未完成的上传，再退出组。"};withContext(Dispatchers.IO){Api(group).request("POST","/v1/spaces/membership/leave",org.json.JSONObject())};val target=group.copy(memberStatus="left");registry.update(target);groups=registry.all();openedGroup=null;leaving=false;tasks.message("已退出组")}}){Text("退出组")}},dismissButton={TextButton(onClick={leaving=false}){Text("取消")}})
+        if(adding)ModalBottomSheet(onDismissRequest={adding=false}){Column(Modifier.padding(24.dp)){Text("添加音频",style=MaterialTheme.typography.headlineSmall);TextButton(onClick={adding=false;picking=true;chosen=emptySet()}){Text("选择已有音频")};TextButton(onClick={adding=false;onPrepareRecording(group)}){Text("边录边传")}}}
+        if(picking)ModalBottomSheet(onDismissRequest={picking=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){Column(Modifier.padding(24.dp)){Text("选择音频",style=MaterialTheme.typography.headlineSmall);Text("上传到：${group.groupTitle()}",Modifier.padding(vertical=12.dp));LazyColumn(Modifier.heightIn(max=360.dp)){items(entries.filter {it.sourceRecordingId==null&&!it.localAudioRemoved&&it.canUpload},key={it.id}){entry->Row(Modifier.fillMaxWidth().clickable {chosen=if(entry.id in chosen)chosen-entry.id else chosen+entry.id}.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){Checkbox(entry.id in chosen,onCheckedChange={chosen=if(it)chosen+entry.id else chosen-entry.id});Column{Text(entry.title);Text(formatTime(entry.durationMs),style=MaterialTheme.typography.bodySmall)}}}};Button(enabled=chosen.isNotEmpty(),onClick={val ids=chosen.toList();picking=false;tasks.run{withContext(Dispatchers.IO){ids.forEach{val id=requestDelivery(context,repo,it,group);SyncWorker.enqueue(context,id,true)}};tasks.message("已加入上传队列")}},modifier=Modifier.fillMaxWidth()){Text("上传 ${chosen.size} 条音频")}}}
         return
     }
     val scanner=rememberLauncherForActivityResult(ScanContract()){result->result.contents?.let {link=it;joining=true}}
@@ -42,14 +52,15 @@ import kotlinx.coroutines.withContext
     LaunchedEffect(Unit){refresh()}
     LaunchedEffect(incomingUri){if(incomingUri?.startsWith("autominutes://join")==true){link=incomingUri;joining=true;onInvitationConsumed()}}
     Column(Modifier.fillMaxSize().padding(horizontal=24.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top=28.dp,bottom=22.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Heading("我的组");TextButton(onClick={joining=true}){Text("＋ 加入")}}
+        Row(Modifier.fillMaxWidth().padding(top=28.dp,bottom=22.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Heading(if(showLeft)"已退出的组" else "我的组");TextButton(onClick={joining=true}){Text("＋ 加入")}}
         LazyColumn(Modifier.weight(1f)) {
             if(groups.isEmpty())item{Column(Modifier.fillMaxWidth().padding(vertical=50.dp),horizontalAlignment=Alignment.CenterHorizontally){Text("还没有加入组",style=MaterialTheme.typography.titleMedium);Text("使用老师提供的二维码或邀请链接。",color=MaterialTheme.colorScheme.onSurfaceVariant)}}
-            items(groups,key={it.token}){group->
-                Row(Modifier.fillMaxWidth().clickable {openedGroup=group}.padding(vertical=20.dp),horizontalArrangement=Arrangement.spacedBy(14.dp),verticalAlignment=Alignment.Top){NavGlyph("groups");Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){Text(group.groupTitle(),style=MaterialTheme.typography.titleMedium);if(group.groupParents().isNotBlank())Text(group.groupParents(),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(group.teacherName?:group.host,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);statuses[group.token]?.let {Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}};Text(when(group.memberStatus){"joined"->"✓ 已加入";"closed"->"已关闭";else->"组已删除"},style=MaterialTheme.typography.labelMedium,color=if(group.memberStatus=="joined")MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)};HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+            items(groups.filter {if(showLeft)it.memberStatus=="left" else it.memberStatus!="left"},key={it.token}){group->
+                Row(Modifier.fillMaxWidth().clickable {openedGroup=group}.padding(vertical=20.dp),horizontalArrangement=Arrangement.spacedBy(14.dp),verticalAlignment=Alignment.Top){NavGlyph("groups");Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){Text(group.groupTitle(),style=MaterialTheme.typography.titleMedium);if(group.groupParents().isNotBlank())Text(group.groupParents(),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(group.teacherName?:group.host,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);statuses[group.token]?.let {Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}};Text(when(group.memberStatus){"joined"->"›";"left"->"已退出";"closed"->"已关闭";else->"组已删除"},style=MaterialTheme.typography.labelMedium,color=if(group.memberStatus=="joined")MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)};HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
             }
         }
-        Column(Modifier.fillMaxWidth().padding(vertical=18.dp),horizontalAlignment=Alignment.CenterHorizontally){TextButton(enabled=!busy,onClick={tasks.run{busy=true;try{refresh()}finally{busy=false}}}){Text(if(busy)"正在检查…" else "刷新成员状态")};Text("可以同时加入多个组，上传时再选择目标。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+        if(groups.any {it.memberStatus=="left"})TextButton(onClick={showLeft=!showLeft}){Text(if(showLeft)"‹ 我的组" else "已退出的组 ›")}
+        Column(Modifier.fillMaxWidth().padding(vertical=18.dp),horizontalAlignment=Alignment.CenterHorizontally){TextButton(enabled=!busy,onClick={tasks.run{busy=true;try{refresh()}finally{busy=false}}}){Text(if(busy)"正在检查…" else "刷新成员状态")}}
     }
     if(joining)ModalBottomSheet(onDismissRequest={joining=false}){Column(Modifier.fillMaxWidth().padding(horizontal=24.dp),verticalArrangement=Arrangement.spacedBy(18.dp)){
         Text("加入组",style=MaterialTheme.typography.headlineSmall)

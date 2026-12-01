@@ -33,7 +33,7 @@ fun syncSpace(context: Context,repo: Repository,id: String): Result {
     val expectedRemote=repo.get(id)?.remoteId
     try {
         val entry=repo.get(id) ?: return Result.success()
-        if(entry.deletePending || entry.isLocalOnly || (entry.isDraft && !entry.liveUpload)) return Result.success()
+        if(entry.deletePending || entry.isLocalOnly || entry.audioVerified || (entry.isDraft && !entry.liveUpload)) return Result.success()
         val target=PairingStore(context,"destination-$id.enc").load() ?: error("上传目标凭证丢失，请重新连接接收空间。")
         check(target.spaceId==entry.destinationId) { "Upload destination differs from the selected space." }
         val api=Api(target)

@@ -135,6 +135,8 @@ def install_live_audio(router, store, member, owner_credential, owned):
                 if any(recording.get(k,False if k=='liveUpload' else None) != v for k, v in metadata.items()):
                     raise HTTPException(409, 'Recording metadata differs')
                 return recording
+            if store.db.execute('SELECT 1 FROM departed_members WHERE member_id=?',(current['id'],)).fetchone():
+                raise HTTPException(403, '已退出此组，请重新加入后上传。')
             group_closed=store.db.execute('SELECT s.closed FROM spaces s JOIN space_groups g ON g.space_id=s.id WHERE g.id=?',(current['group_id'],)).fetchone()[0]
             if group_closed:
                 raise HTTPException(409, 'Space is closed; only existing recordings may finish uploading')

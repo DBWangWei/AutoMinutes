@@ -62,6 +62,8 @@ def install_spaces(app, store, owner_credential):
         CREATE TABLE IF NOT EXISTS space_members(token TEXT PRIMARY KEY, id TEXT UNIQUE NOT NULL,
           group_id TEXT NOT NULL, device TEXT NOT NULL, heartbeat REAL, progress TEXT);
         ''')
+    with store.lock, store.db:
+        store.db.execute('CREATE TABLE IF NOT EXISTS departed_members(member_id TEXT PRIMARY KEY, departed REAL NOT NULL)')
     with store.lock:
         key_path=store.directory/"invitation-key"
         if not key_path.exists():
@@ -80,6 +82,7 @@ def install_spaces(app, store, owner_credential):
             if not row:
                 raise HTTPException(401, "Join a space first")
             result=dict(row)
+            result["left"]=bool(store.db.execute("SELECT 1 FROM departed_members WHERE member_id=?",(result["id"],)).fetchone())
             result["deleted"]=bool(store.db.execute("SELECT 1 FROM deleted_spaces d JOIN space_groups g ON d.id=g.space_id WHERE g.id=?",(result["group_id"],)).fetchone())
             return result
 
@@ -131,6 +134,7 @@ def install_spaces(app, store, owner_credential):
             if not existing:
                 store.db.execute("INSERT INTO space_members VALUES(?,?,?,?,?,?)",
                                  (hashed(token), mid, group["id"], value.deviceName, time.time(), '{}'))
+            store.db.execute("DELETE FROM departed_members WHERE member_id=?",(mid,))
             discussion=store.db.execute("SELECT d.id,d.title FROM invitation_discussions i JOIN discussions d ON d.id=i.discussion_id WHERE i.invitation=?", (hashed(value.invitation),)).fetchone()
             return {"discussionId":discussion["id"] if discussion else None,"discussionTitle":discussion["title"] if discussion else None,"deviceToken": token, "memberId": mid, "spaceId": group["space_id"],
                     "spaceTitle": group["title"], "groupId": group["id"] if group["name"] else None, "groupName": group["name"] or None}
@@ -142,6 +146,14 @@ def install_spaces(app, store, owner_credential):
                              (time.time(), value.model_dump_json(), current["id"]))
         return {"ok": True}
 
+    @router.post("/membership/leave")
+    def leave(current=Depends(member_identity)):
+        with store.lock, store.db:
+            if store.db.execute("SELECT 1 FROM captures WHERE member_id=? AND json_extract(data,'$.status')='uploading'",(current["id"],)).fetchone():
+                raise HTTPException(409, "请先完成或撤回正在进行的上传，再退出组。")
+            store.db.execute("INSERT OR REPLACE INTO departed_members VALUES(?,?)",(current["id"],time.time()))
+        return {"status":"left"}
+
     @router.get("/membership")
     def membership(current=Depends(member_identity)):
         with store.lock:
@@ -152,7 +164,7 @@ def install_spaces(app, store, owner_credential):
                 if not parent: break
                 titles.insert(0,parent["title"]); sid=parent["id"]
             if row["name"]: titles.append(row["name"])
-            return {"memberId":current["id"],"spaceId":row["id"],"path":" / ".join(titles),"teacherName":row["username"],"status":"deleted" if current["deleted"] else "closed" if current["closed"] else "joined"}
+            return {"memberId":current["id"],"spaceId":row["id"],"path":" / ".join(titles),"teacherName":row["username"],"status":"deleted" if current["deleted"] else "closed" if current["closed"] else "left" if current["left"] else "joined"}
 
     @router.patch("/{space_id}")
     def rename(space_id: UUID, value: RenameInput, owner=Depends(owner_credential)):
