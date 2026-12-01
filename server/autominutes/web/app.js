@@ -230,3 +230,22 @@ async function showAgentPrompt(result,data,certificate){
   box.append(button('复制给 Agent',copy,'primary full'),preview,button('已保存，返回接入页',showMcpAccess,'secondary full'));
   modal('交给 Agent 配置',box);modalCleanup=()=>{prompt='';area.value='';};await copy();
 }
+
+// Persist a preferred desktop width; viewport clamping never overwrites it.
+let preferredDetailWidth=null,detailDrag=null;
+try{const saved=Number(localStorage.getItem('autominutes.detailWidth'));if(Number.isFinite(saved)&&saved>0)preferredDetailWidth=saved;}catch{}
+function detailWidthBounds(){return {min:380,max:Math.max(380,innerWidth-(innerWidth>=1500?250:236)-360-8)};}
+function applyDetailWidth(){
+  const {min,max}=detailWidthBounds();const width=Math.round(Math.max(min,Math.min(max,preferredDetailWidth??Math.min(720,innerWidth*.42))));
+  $('workspace').style.setProperty('--detail-width',width+'px');
+  const bar=$('detailResize');bar.setAttribute('aria-valuemin',min);bar.setAttribute('aria-valuemax',max);bar.setAttribute('aria-valuenow',width);bar.setAttribute('aria-valuetext',`转写区域宽 ${width} 像素`);return width;
+}
+function rememberDetailWidth(){try{if(preferredDetailWidth===null)localStorage.removeItem('autominutes.detailWidth');else localStorage.setItem('autominutes.detailWidth',String(preferredDetailWidth));}catch{}}
+const detailResize=$('detailResize');
+detailResize.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();detailDrag={id:e.pointerId,x:e.clientX,width:applyDetailWidth()};detailResize.setPointerCapture(e.pointerId);document.body.classList.add('resizing-detail');});
+detailResize.addEventListener('pointermove',e=>{if(!detailDrag||e.pointerId!==detailDrag.id)return;const {min,max}=detailWidthBounds();preferredDetailWidth=Math.max(min,Math.min(max,detailDrag.width+detailDrag.x-e.clientX));applyDetailWidth();});
+function finishDetailDrag(e){if(!detailDrag||e.pointerId!==detailDrag.id)return;detailDrag=null;document.body.classList.remove('resizing-detail');rememberDetailWidth();}
+for(const type of ['pointerup','pointercancel','lostpointercapture'])detailResize.addEventListener(type,finishDetailDrag);
+detailResize.addEventListener('dblclick',()=>{preferredDetailWidth=null;applyDetailWidth();rememberDetailWidth();});
+detailResize.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const {min,max}=detailWidthBounds();preferredDetailWidth=e.key==='Home'?min:e.key==='End'?max:Math.max(min,Math.min(max,applyDetailWidth()+(e.key==='ArrowLeft'?24:-24)));applyDetailWidth();rememberDetailWidth();});
+window.addEventListener('resize',applyDetailWidth);applyDetailWidth();

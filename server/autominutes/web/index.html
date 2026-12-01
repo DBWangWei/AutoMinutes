@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f3f5f8"><title>AutoMinutes · 老师工作台</title><link rel="stylesheet" href="/dashboard/style.css?v=7"><script src="/dashboard/app.js?v=7" defer></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f3f5f8"><title>AutoMinutes · 老师工作台</title><link rel="stylesheet" href="/dashboard/style.css?v=8"><script src="/dashboard/app.js?v=8" defer></script></head>
 <body>
 <a class="skip-link" href="#main">跳到内容</a>
 <section id="login" class="auth-page">
@@ -34,6 +34,7 @@
     <section id="membersPanel" hidden><p class="section-note">成员用于识别上传来源。一场讨论可以只用一部手机录音。</p><div id="members"></div></section>
     <section id="settingsPanel" class="settings" hidden><form id="renameForm"><h2>组信息</h2><label for="groupTitle">组名称</label><input id="groupTitle" required maxlength="160"><button class="primary">保存名称</button></form><details class="modal-section"><summary>邀请与 Agent 接入</summary><p>更新邀请后，旧链接无法再加入；现有成员不受影响。</p><button id="rotateInvite" class="secondary">更新邀请链接…</button><p class="section-note">Agent 可读取此组的原始音频和新增片段。凭证仅在生成时显示。</p><button id="issueAgent" class="secondary">生成 Agent 凭证</button><button id="revokeAgents" class="text-button">撤销此组全部 Agent 凭证…</button></details><div class="danger-zone"><h2>删除组</h2><p>删除此组、所有子组及服务器音频。手机上的原始音频不会被删除。</p><button id="deleteGroup" class="danger secondary">删除组…</button></div></section>
   </main>
+  <div id="detailResize" class="detail-resize" role="separator" aria-orientation="vertical" aria-label="调整转写区域宽度" aria-controls="detail" tabindex="0" title="拖动调整宽度；双击恢复默认；方向键微调"></div>
   <aside id="detail" class="detail" hidden aria-label="录音详情"><header><h2>录音详情</h2><button id="closeDetail" class="icon-button" aria-label="关闭录音详情">×</button></header><div id="detailContent"></div></aside>
 </div>
 <dialog id="modal"><form method="dialog" class="modal-close"><button class="icon-button" aria-label="关闭弹窗"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></form><div id="modalContent"></div></dialog>

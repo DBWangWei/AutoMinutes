@@ -25,3 +25,18 @@
 .transcript-box{border-top:1px solid var(--line,#e5e7eb);margin-top:24px;padding-top:20px}.transcript-turn{padding:12px 0}.transcript-turn p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
 
 .record-transcript-link{display:block;color:var(--blue);font-size:13px;padding:6px 0;min-height:36px;text-align:left;margin-top:4px}.record-transcript-link:hover{text-decoration:underline;background:transparent}.transcript-box{scroll-margin-top:24px;margin-bottom:24px}.transcript-box:focus{outline:none}
+
+/* Reading pane: generous default width, adjustable without squeezing the list. */
+.detail-resize{display:none}
+@media(min-width:1151px){
+  .app.has-detail{grid-template-columns:236px minmax(0,1fr) 8px var(--detail-width,42vw)}
+  .app.has-detail>.detail-resize{display:block;position:sticky;top:0;height:100dvh;cursor:col-resize;touch-action:none;outline:none;z-index:2}
+  .detail-resize:before{content:"";position:absolute;left:3px;top:0;bottom:0;width:2px;background:var(--line)}
+  .detail-resize:after{content:"";position:absolute;left:1px;top:45%;width:6px;height:48px;border-radius:4px;background:#cdd5e2}
+  .detail-resize:hover:before,.detail-resize:focus-visible:before,.resizing-detail .detail-resize:before{background:var(--blue)}
+  .detail-resize:focus-visible{box-shadow:inset 0 0 0 2px #9db2ff}
+  .app.has-detail>.detail{border-left:0;min-width:0}
+  .resizing-detail,.resizing-detail *{cursor:col-resize!important;user-select:none!important}
+}
+@media(min-width:1500px){.app.has-detail{grid-template-columns:250px minmax(0,1fr) 8px var(--detail-width,42vw)}}
+@media(min-width:701px) and (max-width:1150px){.detail{width:min(620px,calc(100vw - 64px))}}
