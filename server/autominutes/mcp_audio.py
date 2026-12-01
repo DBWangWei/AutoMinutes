@@ -1,4 +1,4 @@
-"""Teacher-scoped, read-only audio and transcript MCP over Streamable HTTP."""
+"""Teacher-scoped audio access and transcript editing over Streamable HTTP."""
 import hashlib
 import json
 import os
@@ -6,7 +6,8 @@ import secrets
 import time
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
-from typing import Any
+from typing import Any, Annotated
+from .capture_transcripts import TranscriptSegment
 
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -52,7 +53,7 @@ def install_mcp(app, store):
         token=secrets.token_urlsafe(40);tid=str(uuid4())
         with store.lock,store.db:
             store.db.execute('INSERT INTO teacher_agent_tokens VALUES(?,?,?,?,?)',(tid,digest(token),owner,name,time.time()))
-        return {'id':tid,'name':name,'token':token,'readOnly':True,'scope':'all-owned-groups'}
+        return {'id':tid,'name':name,'token':token,'readOnly':False,'scope':'all-owned-groups'}
 
     app.state.issue_teacher_agent=issue
 
@@ -153,6 +154,14 @@ def install_mcp(app, store):
         with store.lock:
             value=recording(who['owner'],recording_id)
             return read(store.db,recording_id) if value['status']=='received' else {'status':'awaiting_upload','segments':[]}
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False,destructiveHint=True,idempotentHint=False,openWorldHint=False))
+    def update_transcript(ctx:Context,recording_id:UUID,segments:Annotated[list[TranscriptSegment],Field(min_length=1,max_length=20000)])->dict[str,Any]:
+        """Replace the entire current transcript of an owned recording. Read get_transcript first, then submit ALL segments, including unchanged ones. Each segment: {start: seconds, end: seconds, speaker: display name or null, text: nonempty string}; finite times, 0 <= start < end within recording duration, sorted by start. Speaker names may be corrected along with text and turn attribution. Overwrites current text without version history; original audio is unchanged. Requires completed transcription. Web, app and downloads use this same result."""
+        from .capture_transcripts import update
+        who=principal(ctx)
+        with store.lock,store.db:
+            return update(store.db,recording(who['owner'],recording_id),segments,who['id'])
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True,destructiveHint=False,idempotentHint=False,openWorldHint=False))
     def get_audio(ctx:Context,recording_id:UUID,part_index:int)->dict[str,Any]:

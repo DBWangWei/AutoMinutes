@@ -16,7 +16,7 @@ function button(text,fn,cls='secondary'){const b=node('button',text,cls);b.type=
 async function api(path,method='GET',body){
   const generation=state.generation;
   const response=await fetch(path,{method,credentials:'same-origin',headers:{...(method!=='GET'?{'X-CSRF-Token':state.csrf}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
-  if(!response.ok){const value=await response.json().catch(()=>({}));if(response.status===401&&!path.startsWith('/v1/auth/')&&generation===state.generation)signOutLocal();throw Error(typeof value.detail==='string'?value.detail:`请求未完成（${response.status}），请稍后重试。`);}
+  if(!response.ok){const value=await response.json().catch(()=>({}));if(response.status===401&&!path.startsWith('/v1/auth/')&&generation===state.generation)signOutLocal();const error=Error(typeof value.detail==='string'?value.detail:`请求未完成（${response.status}），请稍后重试。`);error.status=response.status;throw error;}
   return response.json();
 }
 function signedIn(){ $('login').hidden=!!state.user;$('workspace').hidden=!state.user;$('accountName').textContent=state.user?.username||''; }
@@ -117,38 +117,59 @@ function openDetail(r){
   const note=node('p',undefined,'small');audioBox.append(line,seek,note,audio);box.append(audioBox);const connection=node('p',undefined,'connection-note');connection.hidden=true;box.append(connection);
   const dl=node('dl');for(const [label,value] of [['上传来源',r.deviceName||'上传设备'],['录制时间',date(r.createdAt)],['时长',time(r.durationMs||0)]])dl.append(node('dt',label),node('dd',value));box.append(dl);
   const transcriptDownload=button('下载文字稿',()=>downloadTranscript(r),'secondary full');transcriptDownload.disabled=true;transcriptDownload.title='转写完成后可下载';
-  const actions=node('div',undefined,'detail-actions');actions.append(transcriptDownload,button('下载原始音频',()=>download(playback?.record||r),'secondary full'),button('更多操作',()=>recordActions(playback?.record||r),'text-button'));box.append(actions,node('p','原始音频不做改写；多段录音按顺序打包下载。','download-note'));
+  const actions=node('div',undefined,'detail-actions');actions.append(transcriptDownload,button('下载原始音频',()=>download(playback?.record||r),'secondary full'),button('更多操作',()=>recordActions(playback?.record||r),'text-button'));box.append(actions);
   playback={record:r,index:0,audio,url:null,play,position,seek,note,connection,waiting:false,serial:0,transcriptDownload};
-  const transcriptBox=node('section',undefined,'transcript-box');transcriptBox.tabIndex=-1;transcriptBox.setAttribute('aria-label','转写文字');transcriptBox.append(node('h3','转写文字'),node('p','正在获取转写…'));box.insertBefore(transcriptBox,dl);loadTranscript(r,transcriptBox,playback);
+  const transcriptBox=node('section',undefined,'transcript-box');transcriptBox.tabIndex=-1;transcriptBox.setAttribute('aria-label','转写文字');transcriptBox.append(node('h3','转写文字'),node('p','正在获取转写…'));box.insertBefore(transcriptBox,dl);playback.transcriptBox=transcriptBox;loadTranscript(r,transcriptBox,playback);
   audio.ontimeupdate=updatePlayer;audio.onplay=updatePlayer;audio.onpause=updatePlayer;audio.onerror=()=>{if(playback){playback.note.textContent='暂时无法播放，点击播放可重试。';audio.removeAttribute('src');playback.play.textContent='重试播放';}};
   audio.onended=action(async()=>{if(!playback)return;if(playback.index+1<playback.record.parts.length)await loadAudioPart(playback.index+1,true);else{playback.waiting=playback.record.liveUpload&&playback.record.status!=='received';updatePlayer();}});
   seek.onchange=action(async()=>{if(!playback)return;const ms=Number(seek.value);const index=playback.record.parts.findIndex(p=>ms>=p.startMs&&ms<p.startMs+p.durationMs);const i=index<0?Math.max(0,playback.record.parts.length-1):index;await loadAudioPart(i,true,Math.max(0,(ms-playback.record.parts[i].startMs)/1000));});updatePlayer();
 }
+function scheduleTranscript(r,box,player,delay){
+  clearTimeout(player.transcriptTimer);
+  if(playback===player&&!document.hidden)player.transcriptTimer=setTimeout(()=>loadTranscript(r,box,player),delay);
+}
 async function loadTranscript(r,box,player){
   if(playback!==player)return;
+  clearTimeout(player.transcriptTimer);if(document.hidden)return;
+  const request=player.transcriptRequest=(player.transcriptRequest||0)+1;
   const path=`/v1/spaces/${r.spaceId}/captures/${r.id}/transcript`;
   try{
-    const result=await api(path);if(playback!==player)return;
+    const result=await api(path+(player.transcriptUpdatedAt!=null?'?since='+encodeURIComponent(player.transcriptUpdatedAt):''));
+    if(playback!==player||request!==player.transcriptRequest)return;
+    if(result.unchanged){box.querySelector('.transcript-offline')?.remove();scheduleTranscript(r,box,player,30000);return;}
+    const previous=player.transcriptUpdatedAt,scroll=$('detail').scrollTop;
+    player.transcriptUpdatedAt=result.status==='ready'?result.updatedAt:null;
     player.transcriptDownload.disabled=result.status!=='ready';player.transcriptDownload.title=result.status==='ready'?'包含时间戳和说话人标签':'转写完成后可下载';
     box.replaceChildren(node('h3','转写文字'));
     if(result.status==='ready'){
-      box.append(node('p','自动转写 · 说话人编号仅在本条录音内有效，可能存在识别错误。','small'));
+      box.append(node('p','转写内容可能包含人工或 Agent 修订，请对照原始音频核实。','small'));
       if(result.speakerError)box.append(node('p',result.speakerError,'small'));
       for(const s of result.segments||[]){const row=node('div',undefined,'transcript-turn');row.append(node('div',`${time(s.start*1000)} · ${s.speaker||'未区分说话人'}`,'small'),node('p',s.text.trim()));box.append(row);}
       if(!result.segments?.length)box.append(node('p','未识别到可转写的语音。'));
-      return;
+      if(previous!=null){$('detail').scrollTop=scroll;if(previous!==result.updatedAt)notify('文字稿已更新');}
+      scheduleTranscript(r,box,player,30000);return;
     }
     box.append(node('p',({queued:'等待转写',running:'正在转写和区分说话人…',awaiting_upload:'上传完成后自动转写',failed:'转写失败，原始音频已保留。'})[result.status]||'等待转写'));
-    if(result.status==='failed'){box.append(button('重试转写',async()=>{await api(path+'/retry','POST',{});loadTranscript(r,box,player);},'secondary'));return;}
-  }catch(error){if(playback!==player)return;box.replaceChildren(node('h3','转写文字'),node('p','暂时无法获取转写，正在等待重连。'));}
-  player.transcriptTimer=setTimeout(()=>loadTranscript(r,box,player),5000);
+    if(result.status==='failed')box.append(button('重试转写',async()=>{await api(path+'/retry','POST',{});loadTranscript(r,box,player);},'secondary'));
+    scheduleTranscript(r,box,player,result.status==='failed'?30000:5000);
+  }catch(error){
+    if(playback!==player||request!==player.transcriptRequest)return;
+    if([401,403,404,410].includes(error.status)){player.transcriptUpdatedAt=null;player.transcriptDownload.disabled=true;box.replaceChildren(node('h3','转写文字'),node('p','此录音已删除或无权访问。'));return;}
+    if(!box.querySelector('.transcript-offline'))box.append(node('p','暂时无法连接，当前文字可能不是最新。','transcript-offline small'));
+    scheduleTranscript(r,box,player,player.transcriptUpdatedAt!=null?30000:5000);
+  }
 }
+document.addEventListener('visibilitychange',()=>{
+  if(!playback?.transcriptBox)return;
+  clearTimeout(playback.transcriptTimer);
+  if(!document.hidden)loadTranscript(playback.record,playback.transcriptBox,playback);
+});
 async function downloadTranscript(r){
   // Fetch again so revoked access or a withdrawn recording cannot export stale data.
   const result=await api(`/v1/spaces/${r.spaceId}/captures/${r.id}/transcript`);
   if(result.status!=='ready')throw Error('文字稿尚未生成，请转写完成后再下载。');
   const content=(result.segments||[]).map(s=>`[${time(s.start*1000)} – ${time(s.end*1000)}] ${s.speaker||'未区分说话人'}：${s.text.trim()}`).join('\r\n\r\n');
-  const text=`${r.title}\r\n组：${groupPath(r.spaceId)}\r\n录制时间：${date(r.createdAt)}\r\n自动转写，可能存在识别错误；说话人编号仅在本条录音内有效。\r\n\r\n${content||'未识别到可转写的语音。'}\r\n`;
+  const text=`${r.title}\r\n组：${groupPath(r.spaceId)}\r\n录制时间：${date(r.createdAt)}\r\n自动转写及后续修订内容可能存在错误，请对照原始音频核实。\r\n\r\n${content||'未识别到可转写的语音。'}\r\n`;
   const url=URL.createObjectURL(new Blob(['\uFEFF',text],{type:'text/plain;charset=utf-8'}));
   const a=node('a');a.href=url;a.download=(r.title||'录音').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,120)+'-文字稿.txt';
   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
@@ -165,7 +186,7 @@ function stopEvents(){events?.close();events=null;streamGroup=null;}
 function subscribe(group){if(group===streamGroup)return;stopEvents();if(!group)return;streamGroup=group;events=new EventSource(`/v1/spaces/${group}/events`);let timer;for(const type of ['started','audio','completed','deleted'])events.addEventListener(type,()=>{clearTimeout(timer);timer=setTimeout(()=>refresh().catch(e=>notify(e.message,true)),200);});}
 $('closeDetail').onclick=()=>{closePlayer();navigate(state.groupId,state.tab);};
 $('createRoot').onclick=()=>createGroup(null);$('createChild').onclick=()=>createGroup(state.groupId);$('invite').onclick=action(showInvites);
-$('groupSearch').oninput=renderTree;$('recordSearch').oninput=renderRecords;$('dateFilter').onchange=renderRecords;$('includeChildren').onchange=action(refresh);$('refresh').onclick=action(async()=>{await refresh();notify('已刷新');});
+$('groupSearch').oninput=renderTree;$('recordSearch').oninput=renderRecords;$('dateFilter').onchange=renderRecords;$('includeChildren').onchange=action(refresh);$('refresh').onclick=action(async()=>{await refresh();if(playback?.transcriptBox)await loadTranscript(playback.record,playback.transcriptBox,playback);notify('已刷新');});
 $('toggleNav').onclick=()=>$('sidebar').classList.toggle('open');
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>navigate(state.groupId,b.dataset.tab);
 $('renameForm').onsubmit=action(async()=>{const title=$('groupTitle').value.trim();if(!title)throw Error('请输入组名称。');await api(`/v1/spaces/${state.groupId}`,'PATCH',{title});await loadGroups();notify('组名称已保存');});
@@ -184,13 +205,13 @@ $('revokeAgents').onclick=()=>confirmAction('撤销 Agent 访问？','使用此�
 
 async function showMcpAccess(){
   const generation=state.generation,data=await api('/v1/agent-tokens');if(generation!==state.generation)return;
-  const wrap=node('div');wrap.append(node('p','给你的 Agent 只读访问权限：可读取你所有组、子组和以后新建组中的录音。平台不转写、不分析音频。'));
+  const wrap=node('div');wrap.append(node('p','Agent 可读取你所有组、子组和以后新建组中的录音与文字稿，并修改文字稿及说话人标签。原始音频不能通过 MCP 修改或删除。'));
   const label=node('label','MCP 服务地址'),url=node('input');url.readOnly=true;url.value=data.mcpUrl;url.setAttribute('aria-label','MCP 服务地址');label.append(url);wrap.append(label,button('复制 MCP 地址',async()=>{try{await navigator.clipboard.writeText(url.value);notify('MCP 地址已复制');}catch{url.select();notify('请复制已选中的地址。');}},'secondary full'));
   wrap.append(node('p','连接方式：远程 MCP / Streamable HTTP。认证方式：Bearer Token。也可以展开下面的说明手动配置。','section-note'));
   const instructions=node('details',undefined,'modal-section');instructions.append(node('summary','Codex 接入方式与局域网说明'),node('p','Codex 支持远程 MCP 地址。可在 MCP 配置中添加服务，或使用下面的 CLI 命令；环境变量由你在本机私密配置中设置；仅将凭证交给你授权的 Agent。'));
   const command=node('pre',`codex mcp add autominutes --url ${data.mcpUrl} --bearer-token-env-var AUTOMINUTES_MCP_TOKEN`);command.style.whiteSpace='pre-wrap';command.style.overflowWrap='anywhere';instructions.append(command,node('p',data.lanCertificateReady?`局域网 MCP 已配置：同门使用上方地址和自己的老师凭证即可。下载并信任公开证书后，在启动 Codex 时设置 CODEX_CA_CERTIFICATE 指向该文件。在服务端机器上也可以用 ${data.localMcpUrl}。`:`在运行服务的同一台机器上，Codex 可用 ${data.localMcpUrl}。当前证书仅含 localhost；跨电脑接入前需要管理员配置局域网 HTTPS。`),node('p','当前若使用局域网自签名证书，客户端需要信任证书并校验服务地址。下载接收端公开证书供客户端配置；这不是私钥。公网部署使用有效的 HTTPS 证书即可。'));
   const cert=node('a','下载接收端公开证书','text-button');cert.href='/v1/agent-certificate';cert.download='autominutes-receiver.pem';instructions.append(cert,node('p','Codex CLI 示例（将路径和凭证替换为你保存的值）：'));const localCommand=node('pre',`export CODEX_CA_CERTIFICATE="/path/to/autominutes-receiver.pem"\nexport AUTOMINUTES_MCP_TOKEN="<刚生成的凭证>"\ncodex mcp add autominutes --url ${data.lanCertificateReady?data.mcpUrl:data.localMcpUrl} --bearer-token-env-var AUTOMINUTES_MCP_TOKEN\ncodex`);localCommand.style.whiteSpace='pre-wrap';localCommand.style.overflowWrap='anywhere';instructions.append(localCommand);wrap.append(instructions);
-  const form=node('form',undefined,'mcp-onboarding'),nameLabel=node('label','给这个 Agent 起个名字'),name=node('input');name.value='我的 Codex';name.required=true;name.maxLength=100;nameLabel.append(name);const create=node('button','生成并复制给 Agent','primary full');form.append(node('h3','让 Agent 自行完成配置'),node('p','一键生成接入提示词，包含地址、只读凭证和公开证书。复制后交给你授权的 Agent 即可。'),nameLabel,create,node('p','提示词含访问凭证，请勿公开分享。','small'));
+  const form=node('form',undefined,'mcp-onboarding'),nameLabel=node('label','给这个 Agent 起个名字'),name=node('input');name.value='我的 Codex';name.required=true;name.maxLength=100;nameLabel.append(name);const create=node('button','生成并复制给 Agent','primary full');form.append(node('h3','让 Agent 自行完成配置'),node('p','一键生成接入提示词，包含地址、访问凭证和公开证书。复制后交给你授权的 Agent 即可。'),nameLabel,create,node('p','提示词含访问凭证，请勿公开分享。','small'));
   form.onsubmit=async e=>{
     e.preventDefault();create.disabled=true;
     try{
@@ -217,7 +238,7 @@ function agentSetupPrompt(result,data,certificate){
 传输协议：Streamable HTTP
 MCP 地址：${endpoint}
 认证：Authorization: Bearer ${result.token}
-权限：我这个老师账号下所有组、子组及未来新建组的只读音频访问权限。
+权限：我这个老师账号下所有组、子组及未来新建组的音频读取与文字稿编辑权限。
 ${certificate&&!data.lanCertificateReady?'当前地址仅适用于和服务端同一台电脑；若不在同一台电脑，请先报告这个限制，不要连接你自己的 localhost。':''}
 
 请按以下步骤执行：
@@ -230,11 +251,11 @@ ${certificate&&!data.lanCertificateReady?'当前地址仅适用于和服务端�
 
 ${certificate?'接收端公开证书（不是私钥）：\n'+certificate:'该服务使用系统信任的 HTTPS 证书。'}
 
-可用工具：list_groups、list_recordings、get_recording、get_audio、get_changes、get_transcript。可读取服务端转写，也可自行处理原始音频；分析和提醒由 Agent 决定。`;
+可用工具：list_groups、list_recordings、get_recording、get_audio、get_changes、get_transcript、update_transcript。可读取服务端转写，也可自行处理原始音频；分析和提醒由 Agent 决定。`;
 }
 async function showAgentPrompt(result,data,certificate){
   let prompt=agentSetupPrompt(result,data,certificate);
-  const box=node('div');box.append(node('p','粘贴给你授权的 Agent，让它完成配置和连接验证。提示词含只读凭证，关闭后无法再次取回。'));
+  const box=node('div');box.append(node('p','粘贴给你授权的 Agent，让它完成配置和连接验证。提示词含访问凭证，关闭后无法再次取回。'));
   const preview=node('details'),area=node('textarea',undefined,'mcp-prompt');area.value=prompt;area.readOnly=true;area.setAttribute('aria-label','给 Agent 的接入提示词');preview.append(node('summary','查看或手动复制提示词'),area);
   async function copy(){try{await navigator.clipboard.writeText(prompt);notify('已复制，粘贴给你的 Agent 即可');}catch{preview.open=true;area.focus();area.select();notify('浏览器未允许自动复制，请复制已选中的提示词。');}}
   box.append(button('复制给 Agent',copy,'primary full'),preview,button('已保存，返回接入页',showMcpAccess,'secondary full'));

@@ -1,7 +1,9 @@
 """Persisted transcription queue and access-controlled capture transcripts."""
 import json
+import time
 from uuid import UUID
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 def initialize(db):
@@ -10,7 +12,11 @@ def initialize(db):
         error TEXT, updated REAL NOT NULL DEFAULT 0)''')
 
 
-def read(db, cid):
+def read(db, cid, since=None):
+    if since is not None:
+        version=db.execute('SELECT status,updated FROM capture_transcripts WHERE capture_id=?',(str(cid),)).fetchone()
+        if version and version[0]=='ready' and version[1]==since:
+            return {'status':'ready','updatedAt':version[1],'unchanged':True}
     row=db.execute('SELECT status,result,error,updated FROM capture_transcripts WHERE capture_id=?',(str(cid),)).fetchone()
     if not row:return {'status':'queued','segments':[]}
     return {**(json.loads(row[1]) if row[1] else {}),'status':row[0],'error':row[2],'updatedAt':row[3]}
@@ -30,21 +36,56 @@ def install(router,store,member,owner_credential,owned):
         data=json.loads(row[2])
         if data['status']=='deleted':raise HTTPException(410,'Recording deleted')
         return data
-    def value(data):
+    def value(data,since=None):
         if data['status']!='received':return {'status':'awaiting_upload','segments':[]}
-        return read(store.db,data['id'])
+        return read(store.db,data['id'],since)
     @router.get('/captures/{capture_id}/transcript')
-    def student(capture_id:UUID,current=Depends(member)):
-        with store.lock:return value(check(capture_id,mid=current['id']))
+    def student(capture_id:UUID,response:Response,since:float|None=Query(None,ge=0,allow_inf_nan=False),current=Depends(member)):
+        response.headers['Cache-Control']='no-store'
+        with store.lock:return value(check(capture_id,mid=current['id']),since)
     @router.post('/captures/{capture_id}/transcript/retry')
     def student_retry(capture_id:UUID,current=Depends(member)):
         with store.lock,store.db:
             data=check(capture_id,mid=current['id']);retry(store.db,capture_id);return value(data)
     @router.get('/{space_id}/captures/{capture_id}/transcript')
-    def teacher(space_id:UUID,capture_id:UUID,owner=Depends(owner_credential)):
+    def teacher(space_id:UUID,capture_id:UUID,response:Response,since:float|None=Query(None,ge=0,allow_inf_nan=False),owner=Depends(owner_credential)):
+        response.headers['Cache-Control']='no-store'
         with store.lock:
-            owned(space_id,owner);return value(check(capture_id,sid=space_id))
+            owned(space_id,owner);return value(check(capture_id,sid=space_id),since)
     @router.post('/{space_id}/captures/{capture_id}/transcript/retry')
     def teacher_retry(space_id:UUID,capture_id:UUID,owner=Depends(owner_credential)):
         with store.lock,store.db:
             owned(space_id,owner);data=check(capture_id,sid=space_id);retry(store.db,capture_id);return value(data)
+
+
+class TranscriptSegment(BaseModel):
+    model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
+    start:float=Field(ge=0,description='Start time in seconds')
+    end:float=Field(gt=0,description='End time in seconds')
+    speaker:str|None=Field(default=None,max_length=200,description='Display name, or null if unknown')
+    text:str=Field(min_length=1,max_length=20000)
+
+    @model_validator(mode='after')
+    def interval(self):
+        if self.end<=self.start:raise ValueError('end must be greater than start')
+        if not self.text.strip():raise ValueError('text must not be blank')
+        return self
+
+
+def update(db,recording,segments,editor):
+    cid=recording['id'];current=read(db,cid)
+    if recording['status']!='received' or current['status']!='ready':
+        raise ValueError('Wait for transcription to finish before editing')
+    duration=max(current.get('duration',0),sum(p.get('durationMs',0) for p in recording['parts'])/1000)
+    values=[s.model_dump() for s in segments]
+    if any(s['end']>duration+0.1 for s in values):raise ValueError('Segment exceeds audio duration')
+    if any(a['start']>b['start'] for a,b in zip(values,values[1:])):raise ValueError('Segments must be sorted by start time')
+    if sum(len(s['text']) for s in values)>2_000_000:raise ValueError('Transcript is too large')
+    stamp=max(time.time(),current.get('updatedAt',0)+0.000001)
+    result={k:v for k,v in current.items() if k not in ('status','error','updatedAt','unchanged')}
+    result.update(segments=values,text='\n'.join(s['text'].strip() for s in values),
+                  speakerCount=len({s['speaker'] for s in values if s['speaker']}),edited=True,editedBy=editor)
+    db.execute('UPDATE capture_transcripts SET result=?,updated=? WHERE capture_id=?',(json.dumps(result,ensure_ascii=False),stamp,cid))
+    from .store import now
+    db.execute('INSERT INTO capture_events(space_id,capture_id,kind,part_index,created) VALUES(?,?,?,?,?)',(recording['spaceId'],cid,'transcript_updated',None,now()))
+    return {'recordingId':cid,'status':'ready','updatedAt':stamp,'segmentCount':len(values)}

@@ -1,5 +1,5 @@
-import hashlib
 import json
+import hashlib
 from uuid import uuid4
 from fastapi.testclient import TestClient
 from autominutes.api import create_app
@@ -37,7 +37,7 @@ def test_mcp_teacher_scope_download_revocation_and_changes(tmp_path):
             return result.json()['result']
         hello=rpc('initialize',{'protocolVersion':'2025-03-26','capabilities':{},'clientInfo':{'name':'test','version':'1'}})
         assert hello.status_code==200,hello.text
-        assert {t['name'] for t in rpc('tools/list').json()['result']['tools']}=={'list_groups','list_recordings','get_recording','get_audio','get_changes','get_transcript'}
+        assert {t['name'] for t in rpc('tools/list').json()['result']['tools']}=={'list_groups','list_recordings','get_recording','get_audio','get_changes','get_transcript','update_transcript'}
         response=call('list_groups');assert 'structuredContent' in response,response
         groups=response['structuredContent']['groups']
         assert {g['id'] for g in groups}=={root['id'],group2['id']}
@@ -60,10 +60,39 @@ def test_mcp_teacher_scope_download_revocation_and_changes(tmp_path):
             app.state.service.db.execute('UPDATE audio_tickets SET expires=0 WHERE hash=?',(hashlib.sha256(expired.rsplit('/',1)[1].encode()).hexdigest(),))
         assert agent.get(expired).status_code==401
         assert call('get_changes',{'after':records['eventCursor']})['structuredContent']['events']==[]
+        segments=[{'start':0.2,'end':3.5,'speaker':'主持人','text':'Corrected terminology 中文'}]
+        args={'recording_id':cid,'segments':segments}
+        assert call('update_transcript',args)['isError']  # not yet transcribed
+        assert student.post(f'/v1/spaces/captures/{cid}/complete',json={'partCount':1}).status_code==200
+        with app.state.service.db:
+            app.state.service.db.execute("INSERT INTO capture_transcripts(capture_id,status,result,updated) VALUES(?,'ready',?,1)",(cid,json.dumps({'duration':10,'segments':[],'text':''})))
+        assert call('update_transcript',args,bobheaders)['isError']
+        bad={**args,'segments':[{**segments[0],'end':30}]}
+        assert call('update_transcript',bad)['isError']
+        assert call('update_transcript',{**args,'segments':[{**segments[0],'start':4}]})['isError']
+        assert call('update_transcript',{**args,'segments':[]})['isError']
+        receipt=call('update_transcript',args)['structuredContent'];assert receipt['updatedAt']>1
+        transcript=call('get_transcript',{'recording_id':cid})['structuredContent']
+        assert transcript['segments']==segments and transcript['text']==segments[0]['text']
+        assert transcript['speakerCount']==1
+        student_path=f'/v1/spaces/captures/{cid}/transcript'
+        teacher_path=f'/v1/spaces/{root["id"]}/captures/{cid}/transcript'
+        assert student.get(student_path).json()['segments']==segments
+        assert c.get(teacher_path).json()['segments']==segments
+        for client,path in [(student,student_path),(c,teacher_path)]:
+            unchanged=client.get(path,params={'since':receipt['updatedAt']})
+            assert unchanged.json()['unchanged'] and 'segments' not in unchanged.json()
+            assert unchanged.headers['cache-control']=='no-store'
+            assert client.get(path,params={'since':1}).json()['segments']==segments
+        assert other.get(teacher_path,params={'since':receipt['updatedAt']}).status_code==404
+        assert call('get_changes',{'after':records['eventCursor']})['structuredContent']['events'][-1]['kind']=='transcript_updated'
+
         c.delete(f'/v1/spaces/{root["id"]}/captures/{cid}')
         events=call('get_changes',{'after':records['eventCursor']})['structuredContent']['events']
         assert events[-1]['kind']=='deleted' and not events[-1]['available']
         assert agent.get(url).status_code==404
+        assert call('update_transcript',args)['isError']
+        assert student.get(student_path,params={'since':receipt['updatedAt']}).status_code==410
         assert other.delete('/v1/agent-tokens/'+a['id']).status_code==404
         assert c.delete('/v1/agent-tokens/'+a['id']).status_code==200
         assert rpc('tools/list').status_code==401
