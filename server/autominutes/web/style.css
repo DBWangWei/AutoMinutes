@@ -41,4 +41,4 @@
 @media(min-width:1500px){.app.has-detail{grid-template-columns:250px minmax(0,1fr) 8px var(--detail-width,42vw)}}
 @media(min-width:701px) and (max-width:1150px){.detail{width:min(620px,calc(100vw - 64px))}}
 
-.transcript-actions{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.record-transcript-actions{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
