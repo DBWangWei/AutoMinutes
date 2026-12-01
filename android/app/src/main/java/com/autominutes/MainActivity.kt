@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
@@ -54,7 +55,7 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
     fun message(value: String){scope.launch {snack.showSnackbar(value)}}
 }
 @Composable fun Page(content: @Composable ColumnScope.()->Unit){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),verticalArrangement=Arrangement.spacedBy(18.dp),content=content)}
-@Composable fun Heading(text: String){Text(text,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.SemiBold)}
+@Composable fun Heading(text: String){Text(text,fontSize=26.sp,lineHeight=32.sp,fontWeight=FontWeight.SemiBold)}
 @Composable fun Notice(text: String){Surface(color=MaterialTheme.colorScheme.surfaceVariant,shape=RoundedCornerShape(8.dp)){Text(text,Modifier.padding(14.dp),style=MaterialTheme.typography.bodyMedium)}}
 @Composable fun MultipleSpeakers(checked: Boolean,changed:(Boolean)->Unit){Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked,changed);Text("多人录音")}}
 
@@ -112,8 +113,8 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
     val local=entries.filter {it.sourceRecordingId==null&&!it.localAudioRemoved&&it.title.contains(query,true)}
     val chosen=entries.filter {it.id in selected&&it.canUpload}
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(horizontal=24.dp).padding(top=28.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Heading("录音");if(selecting)TextButton(onClick={selecting=false;selected=emptySet()}){Text("取消")}else Box{TextButton(onClick={menu=true}){Text("⋮")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){DropdownMenuItem(text={Text("选择音频")},onClick={menu=false;selecting=true});DropdownMenuItem(text={Text("导入音频")},onClick={menu=false;importer.launch(arrayOf("audio/*"))});DropdownMenuItem(text={Text("搜索录音")},onClick={menu=false;searching=!searching;query=""})}}}
+        Column(Modifier.padding(horizontal=24.dp).padding(top=8.dp,bottom=8.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Heading("录音");if(selecting)TextButton(onClick={selecting=false;selected=emptySet()}){Text("取消")}else Box{TextButton(onClick={menu=true}){Text("⋮")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){DropdownMenuItem(text={Text("选择音频")},onClick={menu=false;selecting=true});DropdownMenuItem(text={Text("导入音频")},onClick={menu=false;importer.launch(arrayOf("audio/*"))});DropdownMenuItem(text={Text("搜索录音")},onClick={menu=false;searching=!searching;query=""})}}}
             if(searching)OutlinedTextField(query,{query=it},placeholder={Text("搜索录音…")},singleLine=true,modifier=Modifier.fillMaxWidth())
             if(active)TextButton(onClick=onRecord){Text("● 正在录音 · 返回录音")}
         }
@@ -129,7 +130,7 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
         }
         Column(Modifier.padding(horizontal=24.dp,vertical=14.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
             if(selecting)Button(onClick={uploadSheet=true},enabled=chosen.isNotEmpty()&&!busy,modifier=Modifier.fillMaxWidth().height(52.dp)){Text("上传所选（${chosen.size}）")}
-            else {if(!active)Row(Modifier.fillMaxWidth().clickable(onClick=onSyncTarget).padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically){Text(if(syncTarget==null)"同步上传" else "同步上传到",modifier=Modifier.weight(1f));Text(syncTarget?.groupTitle()?:"关闭",color=if(syncTarget==null)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary);Text("  ›")};Button(onClick=onRecord,modifier=Modifier.fillMaxWidth().height(52.dp)){Text(if(active) "返回录音" else "开始录音")}}
+            else {if(!active)Row(Modifier.fillMaxWidth().clickable(onClick=onSyncTarget).padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically){Text(if(syncTarget==null)"同步上传" else "同步上传到",modifier=Modifier.weight(1f));Text(syncTarget?.groupTitle()?:"关闭",color=if(syncTarget==null)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary);Text("  ›")};Button(onClick=onRecord,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth().height(48.dp)){Text(if(active) "返回录音" else "开始录音")}}
         }
     }
     if(uploadSheet)GroupSelectionSheet(description="已选择 ${chosen.size} 条录音",onDismiss={uploadSheet=false},onSelected={target->
