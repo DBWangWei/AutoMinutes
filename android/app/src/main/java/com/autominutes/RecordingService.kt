@@ -90,7 +90,7 @@ class RecordingService: Service() {
                     candidate.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                     candidate.setAudioChannels(1);candidate.setAudioSamplingRate(rate);candidate.setAudioEncodingBitRate(48000)
                     candidate.setOutputFile(currentFile!!.absolutePath)
-                    candidate.setMaxFileSize(if(liveUpload) 180000L else 720000L)
+                    candidate.setMaxFileSize(if(liveUpload) 60000L else 720000L)
                     candidate.setOnInfoListener { _,what,_ ->
                         if(stopping) return@setOnInfoListener
                         when(what) {

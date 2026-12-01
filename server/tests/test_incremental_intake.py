@@ -78,3 +78,24 @@ def test_incremental_events_archive_and_scoped_parent_library(tmp_path):
         assert messages[-1]['kind']=='deleted'
         assert all(not m['available'] and 'audioPath' not in m for m in messages)
         assert teacher.get(record['downloadPath']).status_code==410
+
+
+def test_agent_discovery_is_read_only_and_group_scoped(tmp_path):
+    app=create_app(tmp_path,start_worker=False)
+    with TestClient(app) as teacher, TestClient(app) as agent:
+        register(teacher,'teacher')
+        group=teacher.post('/v1/spaces',json={'title':'VLDB'}).json()
+        other=teacher.post('/v1/spaces',json={'title':'Private'}).json()
+        root='/v1/spaces/'+group['id']
+        token=teacher.post(root+'/agent-token').json()
+        assert token['readOnly'] is True
+        agent.headers['Authorization']='Bearer '+token['agentToken']
+        access=agent.get(token['discoveryPath']).json()
+        assert [g['id'] for g in access['groups']]==[group['id']]
+        assert agent.get('/v1/spaces/'+other['id']+'/context').status_code==404
+        assert agent.post(root+'/agent-token').status_code==401
+        assert agent.delete(root).status_code==401
+        payload={'id':str(uuid4()),'producer':'test','summary':'test','evidence':[{'partIndex':0,'startMs':0,'endMs':1}]}
+        assert agent.post(root+'/captures/'+str(uuid4())+'/feedback',json=payload).status_code==403
+        teacher.delete(root+'/agent-tokens')
+        assert agent.get(token['discoveryPath']).status_code==401

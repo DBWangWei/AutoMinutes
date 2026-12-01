@@ -3,8 +3,10 @@
 The phone is an intake client. Any Agent can consume the authenticated JSON context
 at `/v1/spaces/{spaceId}/context`, download original audio parts and publish
 summary/questions with part-relative evidence intervals. Create a space-scoped
-Agent token in the receiver dashboard; it cannot manage other spaces or issue
+Agent token in the receiver dashboard (read-only by default); it cannot manage other spaces or issue
 credentials. Keep tokens in environment/secret configuration, not a repository.
+
+Publishing feedback requires a token explicitly issued with `POST /v1/spaces/{spaceId}/agent-token?allowFeedback=true`. Ordinary audio consumers do not need write access.
 
 A reference consumer is included for local Whisper ASR and an explicitly selected
 OpenAI-compatible text-analysis endpoint:
@@ -51,7 +53,7 @@ from this new consumer's analysis path.
 
 ## Incremental intake (context schema 2)
 
-Live mode uses AAC/M4A chunks of approximately 30 seconds (180 kB at the
+Live mode uses AAC/M4A chunks of approximately 10 seconds (60 kB at the
 requested 48 kbps; the exact duration depends on the device encoder). Finished
 chunks are available before the recording is completed. The phone retains
 originals and retries interrupted transfers. This is chunked delivery, not a

@@ -24,6 +24,8 @@ recording. Transcription, speaker separation and interpretation belong downstrea
   part offsets, hashes and feedback citations. Agent feedback is producer-supplied;
   the service does not invent summaries or student confusion.
 
+For raw audio access from any Agent, see [HTTP audio access](docs/audio-access.md).
+
 A [reference Agent consumer](docs/agent-consumer.md) supports local transcription
 and an explicitly configured analysis endpoint. No real analysis provider is
 configured in this workspace.
@@ -94,7 +96,7 @@ Minimum Android version is 8.0 (API 26). Runtime microphone and, on recent Andro
 3. Select local recordings or open a recording and choose **选择组并上传**.
    Choose a target for this upload; there is no global active destination.
 4. For live delivery, choose **开始录音 → 选择组，边录边传**, then select a group.
-   Finalized original chunks upload approximately every 30 seconds. Recording
+   Finalized original chunks upload approximately every 10 seconds. Recording
    continues locally offline and resumes delivery when connectivity returns.
 5. In **上传**, inspect your upload history, retry a failed transfer, or withdraw
    a server copy. Withdrawal preserves local audio; local deletion is separate.

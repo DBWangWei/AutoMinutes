@@ -154,7 +154,7 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
             if(entry?.liveUpload==true)Text(if(entry.error!=null)"等待连接，音频保留在手机" else "音频持续上传中",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary)
         }
         Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(18.dp)) {
-            if(entry?.liveUpload==true)Text("约每 30 秒上传一次。断网时继续本地保存，恢复后补传。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(entry?.liveUpload==true)Text("约每 10 秒上传一次。断网时继续本地保存，恢复后补传。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement=Arrangement.spacedBy(14.dp)){OutlinedButton(onClick={RecordingService.action(context,RecordingService.PAUSE)},enabled=!capture.stopping,modifier=Modifier.weight(1f).height(52.dp)){Text(if(capture.paused)"继续" else "暂停")};Button(onClick={RecordingService.action(context,RecordingService.STOP)},enabled=!capture.stopping,modifier=Modifier.weight(1f).height(52.dp),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFBC3E4B))){Text(if(capture.stopping)"正在保存…" else "结束录音")}}
             Text("原始音频保留在手机",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }

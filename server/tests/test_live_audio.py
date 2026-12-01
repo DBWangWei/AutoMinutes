@@ -59,7 +59,7 @@ def test_agent_scope_context_and_evidence_validation(tmp_path):
         space=client.post('/v1/spaces',headers=owner,json={'title':'Lab'}).json()
         other=client.post('/v1/spaces',headers=owner,json={'title':'Private'}).json()
         root='/v1/spaces/'+space['id']
-        token=client.post(root+'/agent-token',headers=owner).json()['agentToken']
+        token=client.post(root+'/agent-token?allowFeedback=true',headers=owner).json()['agentToken']
         agent={'Authorization':'Bearer '+token}
         joined=client.post('/v1/spaces/join',json={'invitation':space['groups'][0]['invitation'],'deviceName':'phone'}).json()
         member={'Authorization':'Bearer '+joined['deviceToken']}
