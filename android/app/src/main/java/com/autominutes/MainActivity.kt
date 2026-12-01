@@ -88,7 +88,7 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
             showCapture&&capture.id!=null -> CaptureScreen(capture,repo)
             entry?.status=="review" -> ReviewScreen(entry,repo,audio,tasks){selected=it}
             entry!=null -> RecordingDetail(entry,repo,audio,tasks){selected=null}
-            tab=="groups" -> SpaceConnectionCard(incomingUri,tasks,onInvitationConsumed)
+            tab=="groups" -> SpaceConnectionCard(incomingUri,tasks,onInvitationConsumed,entries,repo)
             tab=="uploads" -> UploadHistoryScreen(entries,repo,tasks)
             else -> LocalRecordingsScreen(entries,repo,tasks,onOpen={selected=it},onRecord={
                 val draft=entries.firstOrNull {it.isDraft}
@@ -110,8 +110,8 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
     val context=LocalContext.current
     var query by remember {mutableStateOf("")};var selecting by remember {mutableStateOf(false)};var selected by remember {mutableStateOf(setOf<String>())};var uploadSheet by remember {mutableStateOf(false)};var busy by remember {mutableStateOf(false)}
     val importer=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)tasks.run{val id=withContext(Dispatchers.IO){importAudio(context,repo,uri)};onOpen(id)}}
-    val local=entries.filter {!it.localAudioRemoved&&it.title.contains(query,true)}
-    val chosen=entries.filter {it.id in selected&&it.isLocalOnly}
+    val local=entries.filter {it.sourceRecordingId==null&&!it.localAudioRemoved&&it.title.contains(query,true)}
+    val chosen=entries.filter {it.id in selected&&it.canUpload}
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal=24.dp).padding(top=28.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Heading("我的录音");TextButton(onClick={selecting=!selecting;selected=emptySet()}){Text(if(selecting)"取消" else "选择")}}
@@ -122,8 +122,8 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
         LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(horizontal=24.dp)) {
             if(local.isEmpty())item{Column(Modifier.fillMaxWidth().padding(vertical=48.dp),horizontalAlignment=Alignment.CenterHorizontally){Text(if(query.isBlank())"还没有录音" else "没有找到录音",style=MaterialTheme.typography.titleMedium);Text("可以开始录音，或导入已有音频。",color=MaterialTheme.colorScheme.onSurfaceVariant)}}
             items(local,key={it.id}){e->
-                Row(Modifier.fillMaxWidth().clickable {if(selecting&&e.isLocalOnly)selected=if(e.id in selected)selected-e.id else selected+e.id else onOpen(e.id)}.padding(vertical=18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
-                    if(selecting)Checkbox(e.id in selected,onCheckedChange={selected=if(it)selected+e.id else selected-e.id},enabled=e.isLocalOnly)else Surface(shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.primaryContainer,modifier=Modifier.size(40.dp)){Box(contentAlignment=Alignment.Center){Text("▶",color=MaterialTheme.colorScheme.primary)}}
+                Row(Modifier.fillMaxWidth().clickable {if(selecting) {if(e.canUpload)selected=if(e.id in selected)selected-e.id else selected+e.id} else onOpen(e.id)}.padding(vertical=18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
+                    if(selecting)Checkbox(e.id in selected,onCheckedChange={selected=if(it)selected+e.id else selected-e.id},enabled=e.canUpload)else Surface(shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.primaryContainer,modifier=Modifier.size(40.dp)){Box(contentAlignment=Alignment.Center){Text("▶",color=MaterialTheme.colorScheme.primary)}}
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(e.title,style=MaterialTheme.typography.titleMedium,maxLines=2);Text("${formatTime(e.durationMs)} · ${e.createdAt.take(10)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(if(e.isLocalOnly)"仅本地" else if(e.isDraft)"待保存" else if(e.deletePending)"等待撤回" else if(e.audioVerified)"已上传" else "等待上传",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)}
                     TextButton(onClick={onOpen(e.id)}){Text("详情")}
                 };HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
@@ -136,7 +136,7 @@ class UiTasks(private val scope: CoroutineScope,private val snack: SnackbarHostS
     }
     if(uploadSheet)GroupSelectionSheet(description="已选择 ${chosen.size} 条录音",onDismiss={uploadSheet=false},onSelected={target->
         val ids=chosen.map {it.id};uploadSheet=false;busy=true
-        tasks.run{try{withContext(Dispatchers.IO){ids.forEach {requestDelivery(context,repo,it,target)}};ids.forEach {SyncWorker.enqueue(context,it,true)};selected=emptySet();selecting=false;tasks.message("已加入上传队列，可在「上传」页面查看。")}finally{busy=false}}
+        tasks.run{try{withContext(Dispatchers.IO){ids.forEach {val deliveryId=requestDelivery(context,repo,it,target);SyncWorker.enqueue(context,deliveryId,true)}};selected=emptySet();selecting=false;tasks.message("已加入上传队列，可在「上传」页面查看。")}finally{busy=false}}
     })
 }
 

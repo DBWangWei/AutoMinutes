@@ -25,8 +25,8 @@ private fun cachedHistory(context:Context,group:Pairing):List<JSONObject> = runC
 private fun saveHistory(context:Context,group:Pairing,records:JSONArray){val file=historyFile(context,group);val stream=file.startWrite();try{stream.write(records.toString().toByteArray());file.finishWrite(stream)}catch(e:Exception){file.failWrite(stream);throw e}}
 private data class UploadRow(val target:Pairing,val record:JSONObject,val local:Entry?=null) {val id get()=record.getString("id")}
 
-@Composable fun UploadHistoryScreen(entries:List<Entry>,repo:Repository,tasks:UiTasks) {
-    val context=LocalContext.current;val groups=remember {GroupMemberships(context).all()}
+@Composable fun UploadHistoryScreen(entries:List<Entry>,repo:Repository,tasks:UiTasks,group:Pairing?=null) {
+    val context=LocalContext.current;val groups=remember(group?.token) {group?.let {listOf(it)} ?: GroupMemberships(context).all()}
     var remote by remember {mutableStateOf(groups.flatMap{g->cachedHistory(context,g).map{UploadRow(g,it)}})}
     var filter by remember {mutableStateOf("全部")};var busy by remember {mutableStateOf(false)};var message by remember {mutableStateOf("")};var tick by remember {mutableIntStateOf(0)}
     var menu by remember {mutableStateOf<String?>(null)};var withdrawing by remember {mutableStateOf<UploadRow?>(null)};var details by remember {mutableStateOf<UploadRow?>(null)}
@@ -40,10 +40,11 @@ private data class UploadRow(val target:Pairing,val record:JSONObject,val local:
     val rows=(remote.map{row->row.copy(local=entries.find{it.remoteId==row.id})}+localRows.filter{local->remote.none{it.id==local.id}}).sortedByDescending{it.record.optString("createdAt")}
     fun pending(row:UploadRow):Boolean {tick;return row.local?.deletePending==true||PairingStore(context,"withdraw-${row.id}.enc").load()!=null}
     fun label(row:UploadRow):String=when{pending(row)->"等待撤回";row.record.optString("status")=="deleted"->"已撤回";row.local?.error!=null->"待重试";row.record.optString("status")=="received"||row.local?.audioVerified==true->"已上传";else->"上传中"}
-    val visible=rows.filter{filter=="全部"||label(it)==filter}
+    val visible=rows.filter{(group==null||it.target.token==group.token)&&(filter=="全部"||label(it)==filter)}
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal=24.dp).padding(top=28.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Heading("我的上传");TextButton(enabled=!busy,onClick={tasks.run{refresh()}}){Text(if(busy)"刷新中…" else "刷新")}}
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Heading(group?.groupTitle() ?: "我的上传");TextButton(enabled=!busy,onClick={tasks.run{refresh()}}){Text(if(busy)"刷新中…" else "刷新")}}
+            if(group!=null)Text("我上传到此组的音频",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("全部","上传中","已上传","待重试","已撤回").forEach{value->FilterChip(selected=filter==value,onClick={filter=value},label={Text(value)})}}
             if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }

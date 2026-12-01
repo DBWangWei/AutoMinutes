@@ -37,6 +37,26 @@ class Repository internal constructor(context: Context) {
             if(e.isLocalOnly) e.copy(status="waiting_upload",uploadRequested=true,error=null) else e
         }
     }
+    // Each destination owns its own files and retry/withdrawal state.
+    @Synchronized fun copyForDelivery(id: String): Entry {
+        val source=get(id) ?: error("录音不存在")
+        require(source.canUpload) { "请先保存录音，并保留本地音频。" }
+        val copy=Entry(sourceRecordingId=source.sourceRecordingId ?: source.id,
+            title=source.title,kind=source.kind,createdAt=source.createdAt,
+            durationMs=source.durationMs,status="local_only",parts=source.parts)
+        try {
+            source.parts.forEach { part ->
+                val original=file(source,part)
+                check(original.exists() && original.length()==part.sizeBytes && hash(original)==part.sha256) { "本地音频缺失或已改变" }
+                val destination=file(copy,part)
+                try { android.system.Os.link(original.absolutePath,destination.absolutePath) }
+                catch (_: Exception) { /* Filesystems without hard links use a private copy. */ }
+                if(!destination.exists()) original.copyTo(destination,overwrite=true)
+            }
+            put(copy)
+            return copy
+        } catch (e: Exception) { directory(copy.id).deleteRecursively();throw e }
+    }
     @Synchronized fun edit(id: String, source: Revision, utterances: List<Utterance>, origin: String="edit") {
         update(id) { e ->
             val currentId = if(source.kind=="raw") e.currentRawId else e.currentCleanedId

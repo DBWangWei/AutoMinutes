@@ -25,6 +25,38 @@ class RepositoryTest {
         val file=repo.directory(e.id).resolve("part-0.m4a").apply { writeBytes(byteArrayOf(1,2,3)) }
         return e.copy(parts=listOf(AudioPart(0,file.name,file.length(),Repository.hash(file))))
     }
+    @Test fun uploadedAudioCanBeSelectedAndDeliveredIndependently() {
+        val original=recording().copy(status="received",audioVerified=true,registered=true,
+            destinationId="group-a",destinationName="A",receivedParts=listOf(0))
+        repo.put(original)
+        assertTrue(original.canUpload)
+        val delivery=repo.copyForDelivery(original.id)
+        assertNotEquals(original.id,delivery.id)
+        assertNotEquals(original.remoteId,delivery.remoteId)
+        assertEquals(original.id,delivery.sourceRecordingId)
+        assertNull(delivery.destinationId)
+        assertFalse(delivery.audioVerified)
+        assertTrue(delivery.receivedParts.isEmpty())
+        repo.update(delivery.id){it.copy(destinationId="group-b")}
+        repo.requestUpload(delivery.id)
+        assertEquals(original,repo.get(original.id))
+        assertEquals(original.id,Repository(context).get(delivery.id)!!.sourceRecordingId)
+        repo.remove(original.id)
+        assertEquals(delivery.parts.single().sha256,Repository.hash(repo.file(delivery,delivery.parts.single())))
+    }
+    @Test fun unsavedOrRemovedAudioCannotBeSelectedForUpload() {
+        val draft=recording();repo.put(draft)
+        assertFalse(draft.canUpload)
+        assertThrows(IllegalArgumentException::class.java){repo.copyForDelivery(draft.id)}
+        assertFalse(draft.copy(status="received",localAudioRemoved=true).canUpload)
+        assertFalse(Entry(status="local_only").canUpload)
+    }
+    @Test fun failedDeliveryCopyLeavesOriginalIntact() {
+        val original=recording().copy(status="received");repo.put(original)
+        repo.file(original,original.parts.single()).writeText("changed")
+        assertThrows(IllegalStateException::class.java){repo.copyForDelivery(original.id)}
+        assertEquals(listOf(original),Repository(context).entries.value)
+    }
     @Test fun finalCheckboxSelectionSurvivesRepositoryRecreation() {
         val draft=recording();repo.put(draft)
         repo.saveDraft(draft.id,"A person joined",true)

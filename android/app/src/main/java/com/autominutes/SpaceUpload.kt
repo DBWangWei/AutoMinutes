@@ -5,16 +5,28 @@ import android.media.MediaMetadataRetriever
 import androidx.work.ListenableWorker.Result
 import org.json.JSONObject
 
-fun requestDelivery(context: Context,repo: Repository,id: String, target: Pairing? = null) {
-    val entry=repo.get(id) ?: error("Recording not found")
-    if(!entry.isLocalOnly) return
-    if(target!=null) {
-        require(!entry.isDraft && entry.parts.isNotEmpty()) { "Save audio before uploading." }
-        // Freeze encrypted credentials per recording. Switching spaces cannot redirect retries.
-        PairingStore(context,"destination-$id.enc").save(target)
-        repo.update(id) { it.copy(destinationId=target.spaceId,destinationName=target.groupLabel()) }
-    } else error("请为这次上传选择一个组。")
-    repo.requestUpload(id)
+@Synchronized
+fun requestDelivery(context: Context,repo: Repository,id: String, target: Pairing? = null): String {
+    val source=repo.get(id) ?: error("Recording not found")
+    require(source.canUpload) { "请先保存录音，并保留本地音频。" }
+    val destination=target ?: error("请为这次上传选择一个组。")
+    require(destination.memberStatus=="joined") { "目标组暂时不允许上传。" }
+    val sourceId=source.sourceRecordingId ?: source.id
+    val existing=repo.entries.value.firstOrNull { entry ->
+        (entry.id==sourceId || entry.sourceRecordingId==sourceId) && !entry.isLocalOnly &&
+            PairingStore(context,"destination-${entry.id}.enc").load()?.let {
+                it.host==destination.host && it.port==destination.port && it.spaceId==destination.spaceId && it.token==destination.token
+            }==true
+    }
+    if(existing!=null) {
+        check(!existing.deletePending) { "该组的上传正在撤回，请完成后再试。" }
+        return existing.id
+    }
+    val entry=if(source.isLocalOnly && !source.deletePending) source else repo.copyForDelivery(id)
+    PairingStore(context,"destination-${entry.id}.enc").save(destination)
+    repo.update(entry.id) { it.copy(destinationId=destination.spaceId,destinationName=destination.groupLabel()) }
+    repo.requestUpload(entry.id)
+    return entry.id
 }
 
 fun syncSpace(context: Context,repo: Repository,id: String): Result {
