@@ -61,8 +61,8 @@ import kotlinx.coroutines.withContext
         }
     }
     DisposableEffect(openedGroup){onDetailVisible(openedGroup!=null);onDispose {onDetailVisible(false)}}
-    BackHandler(enabled=openedGroup!=null){openedGroup=null}
     openedGroup?.let { group ->
+        BackHandler { openedGroup = null }
         UploadHistoryScreen(
             entries, repo, tasks, group,
             onAdd = if (group.memberStatus == "joined") ({ adding = true }) else null,

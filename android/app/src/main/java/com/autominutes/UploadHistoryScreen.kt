@@ -3,6 +3,8 @@ package com.autominutes
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.lazy.rememberLazyListState
 import android.content.Context
 import android.util.AtomicFile
 import androidx.compose.foundation.clickable
@@ -49,6 +51,14 @@ private data class UploadRow(val target:Pairing,val record:JSONObject,val local:
     fun pending(row:UploadRow):Boolean {tick;return row.local?.deletePending==true||PairingStore(context,"withdraw-${row.id}.enc").load()!=null}
     fun label(row:UploadRow):String=when{pending(row)->"等待撤回";row.record.optString("status")=="deleted"->"已撤回";row.record.optString("status")=="received"||row.local?.audioVerified==true->"已上传";row.local?.error!=null->"待重试";else->"上传中"}
     val visible=rows.filter{(group==null||it.target.token==group.token)}
+    val historyScroll = rememberLazyListState()
+    transcript?.let { row ->
+        BackHandler { transcript = null }
+        CaptureTranscriptScreen(row.target, row.id, tasks, title = row.record.optString("title"), local = row.local) {
+            transcript = null
+        }
+        return
+    }
     var addHeight by remember { mutableIntStateOf(0) }
     val addClearance = if (onAdd == null) 0.dp else with(LocalDensity.current) { maxOf(80.dp, addHeight.toDp()) }
     Box(Modifier.fillMaxSize()) {
@@ -56,6 +66,7 @@ private data class UploadRow(val target:Pairing,val record:JSONObject,val local:
             toolbar?.invoke({ tasks.run { refresh() } }, busy)
             LazyColumn(
                 Modifier.weight(1f),
+                state = historyScroll,
                 contentPadding = PaddingValues(
                     start = AppLayout.pageInset, end = AppLayout.pageInset,
                     bottom = 16.dp
@@ -108,7 +119,6 @@ private data class UploadRow(val target:Pairing,val record:JSONObject,val local:
             )
         }
     }
-    transcript?.let{row->CaptureTranscriptDialog(row.target,row.id,tasks,title=row.record.optString("title"),local=row.local){transcript=null}}
     details?.let{row->AlertDialog(onDismissRequest={details=null},title={Text("上传详情")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){Text(row.record.optString("title"));Text("目标组：${row.target.groupLabel()}");Text("状态：${label(row)}");row.local?.error?.let{Text(it,color=MaterialTheme.colorScheme.error)};Text(if(row.local!=null&&!row.local.localAudioRemoved)"手机上仍有原始音频。" else "此记录来自服务器上传历史。")}},confirmButton={TextButton(onClick={details=null}){Text("关闭")}})}
     withdrawing?.let{row->AlertDialog(onDismissRequest={withdrawing=null},title={Text("撤回这次上传？")},text={Text("服务器上的这份音频将被删除。手机原始音频保留，之后可重新选择组上传。离线时会等待网络恢复。")},confirmButton={TextButton(onClick={tasks.run{val local=repo.entries.value.firstOrNull{it.remoteId==row.id};check(local?.isDraft!=true){"请先结束录音，再撤回上传。"};queueWithdrawal(context,row.target,row.id,local?.id);withdrawing=null;tick++;tasks.message("已请求撤回，完成后会更新记录。")}}){Text("撤回上传")}},dismissButton={TextButton(onClick={withdrawing=null}){Text("取消")}})}
 }
