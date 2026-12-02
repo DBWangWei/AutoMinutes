@@ -27,7 +27,28 @@ object AppLayout {
         when(kind){
             "more" -> listOf(5f,12f,19f).forEach {drawCircle(color,1.7.dp.toPx(),point(12f,it))}
             "next" -> {drawLine(color,point(9f,6f),point(15f,12f),2.dp.toPx(),StrokeCap.Round);drawLine(color,point(15f,12f),point(9f,18f),2.dp.toPx(),StrokeCap.Round)}
+            "wave" -> listOf(5f to 5f, 9f to 9f, 13f to 14f, 17f to 8f, 21f to 4f).forEach { (x,h) ->
+                drawLine(color,point(x,12f-h/2),point(x,12f+h/2),2.dp.toPx(),StrokeCap.Round)
+            }
             "back" -> {drawLine(color,point(15f,6f),point(9f,12f),2.dp.toPx(),StrokeCap.Round);drawLine(color,point(9f,12f),point(15f,18f),2.dp.toPx(),StrokeCap.Round)}
         }
+    }
+}
+
+@Composable
+fun DetailBar(backLabel: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .padding(start = AppLayout.pageInset - 12.dp, end = AppLayout.pageInset),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+    ) {
+        androidx.compose.material3.IconButton(
+            modifier = Modifier.size(AppLayout.actionSlot), onClick = onBack
+        ) { ActionGlyph("back", "返回") }
+        androidx.compose.material3.Text(
+            backLabel, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
+        actions()
     }
 }

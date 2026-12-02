@@ -53,29 +53,83 @@ import org.json.JSONObject
             }
         }
     }
-    Dialog(onDismissRequest=onDismiss,properties=DialogProperties(usePlatformDefaultWidth=false)) {Surface(Modifier.fillMaxSize()){Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp)){
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){TextButton(onClick=onDismiss){Text("‹ ${target.groupTitle()}")};TextButton(onClick={refresh++}){Text("刷新")}}
-        Text(title,style=MaterialTheme.typography.headlineSmall,modifier=Modifier.padding(vertical=20.dp))
-        if(local!=null&&!local.localAudioRemoved)AudioControls(local,audio,tasks)
-        else Text("本机没有此音频，文字稿可在下方查看。",style=MaterialTheme.typography.bodySmall)
-        HorizontalDivider(Modifier.padding(vertical=16.dp))
-        Text("文字稿",style=MaterialTheme.typography.titleLarge,modifier=Modifier.padding(bottom=16.dp))
-        Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-            if(updated)Text("文字稿已更新",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)
-            error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-            val status=result?.optString("status")
-            if(status=="ready"){
-                result?.optString("speakerError")?.takeIf{it.isNotBlank()&&it!="null"}?.let{Text(it)}
-                val segments=result?.optJSONArray("segments")?.objects().orEmpty()
-                if(segments.isEmpty())Text("未识别到可转写的语音。")
-                SelectionContainer { LazyColumn(Modifier.fillMaxWidth().weight(1f,false),state=listState,verticalArrangement=Arrangement.spacedBy(16.dp)) {
-                    items(segments){segment->Column{
-                        Text("${formatTime((segment.optDouble("start")*1000).toLong())} · ${segment.stringOrNull("speaker") ?: "未区分说话人"}",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
-                        Text(segment.optString("text").trim())
-                    }}
-                }}
-            }else if(result!=null||error==null)Text(when(status){"queued"->"等待转写";"running"->"正在转写和区分说话人…";"awaiting_upload"->"上传完成后自动转写";"failed"->"转写失败，原始音频已保留。";else->"正在获取转写…"})
-            if(status=="failed")TextButton(onClick={tasks.run{withContext(Dispatchers.IO){Api(target).request("POST","$path/retry",JSONObject())};result=null;refresh++}}){Text("重试转写")}
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val dialogView = androidx.compose.ui.platform.LocalView.current
+        SideEffect {
+            val window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            if (window != null) {
+                window.setDimAmount(0f)
+                androidx.core.view.WindowCompat.getInsetsController(window, dialogView).apply {
+                    isAppearanceLightStatusBars = true
+                    isAppearanceLightNavigationBars = true
+                }
+            }
         }
-    }}}
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                DetailBar(target.groupTitle(), onBack = onDismiss) {
+                    TextButton(onClick = { refresh++ }) { Text("刷新", style = MaterialTheme.typography.bodyLarge) }
+                }
+                val status = result?.optString("status")
+                val segments = result?.optJSONArray("segments")?.objects().orEmpty()
+                SelectionContainer {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(
+                            start = AppLayout.pageInset, end = AppLayout.pageInset, top = 12.dp, bottom = 24.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        item { Text(title, style = MaterialTheme.typography.headlineSmall.copy(
+                            lineBreak = androidx.compose.ui.text.style.LineBreak.Heading
+                        )) }
+                        item {
+                            if (local != null && !local.localAudioRemoved) AudioControls(local, audio, tasks)
+                            else Text("本机没有此音频。", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                HorizontalDivider()
+                                Text("文字稿", style = MaterialTheme.typography.titleLarge)
+                                if (updated) Text("文字稿已更新", color = MaterialTheme.colorScheme.primary)
+                                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                            }
+                        }
+                        if (status == "ready") {
+                            result?.stringOrNull("speakerError")?.takeIf(String::isNotBlank)?.let { message ->
+                                item { Text(message) }
+                            }
+                            if (segments.isEmpty()) item { Text("未识别到可转写的语音。") }
+                            items(segments) { segment ->
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    val time = formatTime((segment.optDouble("start") * 1000).toLong())
+                                    val speaker = segment.stringOrNull("speaker") ?: "未区分说话人"
+                                    Text("$time · $speaker", style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary)
+                                    Text(segment.optString("text").trim())
+                                }
+                            }
+                        } else if (result != null || error == null) {
+                            item {
+                                Text(when (status) {
+                                    "queued" -> "等待转写"
+                                    "running" -> "正在转写和区分说话人…"
+                                    "awaiting_upload" -> "上传完成后自动转写"
+                                    "failed" -> "转写失败，原始音频已保留。"
+                                    else -> "正在获取转写…"
+                                })
+                                if (status == "failed") TextButton(onClick = {
+                                    tasks.run {
+                                        withContext(Dispatchers.IO) { Api(target).request("POST", "$path/retry", JSONObject()) }
+                                        result = null
+                                        refresh++
+                                    }
+                                }) { Text("重试转写") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
     var withdrawing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     Page {
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(entry.title,style=MaterialTheme.typography.headlineMedium,modifier=Modifier.weight(1f));Box{TextButton(onClick={menu=true}){Text("⋮")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(entry.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall);Box{IconButton(onClick={menu=true}){ActionGlyph("more","录音操作")};DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
             DropdownMenuItem(text={Text("重命名")},enabled=entry.isLocalOnly,onClick={menu=false;renaming=true})
             DropdownMenuItem(text={Text("导出原始音频")},enabled=!entry.localAudioRemoved,onClick={menu=false;tasks.run {exportOriginalAudio(context,repo,entry)}})
             DropdownMenuItem(text={Text("删除本地音频",color=MaterialTheme.colorScheme.error)},enabled=!entry.deletePending&&(entry.isLocalOnly||entry.audioVerified),onClick={menu=false;deleting=true})
@@ -28,7 +28,7 @@ import kotlinx.coroutines.withContext
         Text("${entry.createdAt.take(10)} · ${formatTime(entry.durationMs)}",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
         AudioControls(entry,audio,tasks)
         entry.error?.takeIf {!entry.audioVerified&&!entry.isLocalOnly}?.let {Text(it,color=MaterialTheme.colorScheme.error);TextButton(onClick={SyncWorker.enqueue(context,entry.id,true)}){Text("重试上传")}}
-        if(entry.canUpload)Button(onClick={uploadSheet=true},modifier=Modifier.fillMaxWidth().height(50.dp)){Text("上传到组")}
+        if(entry.canUpload)Button(onClick={uploadSheet=true},modifier=Modifier.fillMaxWidth().heightIn(min=AppLayout.actionSlot)){Text("上传到组")}
     }
     if(renaming)AlertDialog(
         onDismissRequest={renaming=false}, title={Text("重命名")},
