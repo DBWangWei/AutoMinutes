@@ -53,8 +53,8 @@ function renderTree(){
 async function readRoute(){
   if(!state.user)return;const params=new URLSearchParams(location.hash.slice(1));const group=params.get('group');const tab=params.get('tab')||'recordings';const record=params.get('record');
   const groupChanged=state.groupId!==group;state.groupId=state.groups.some(g=>g.id===group)?group:null;state.tab=['recordings','members','settings'].includes(tab)?tab:'recordings';if(!state.groupId)state.tab='recordings';
-  if(groupChanged){state.records=[];state.overview=null;state.generation++;closePlayer();$('detail').hidden=true;$('workspace').classList.remove('has-detail');}
-  if(state.recordId!==record){closePlayer();state.recordId=record;}
+  if(groupChanged){state.records=[];state.overview=null;state.generation++;}
+  if(groupChanged||state.recordId!==record){hideDetail();state.recordId=record;}
   $('sidebar').classList.remove('open');renderTree();renderHeader();await refresh();
 }
 function renderHeader(){
@@ -110,6 +110,11 @@ function openTranscript(r){
 function recordActions(r){const wrap=node('div',undefined,'menu-actions');wrap.append(button('查看转写',()=>openTranscript(r),'text-button'),button('下载文字稿',()=>downloadTranscript(r),'text-button'),button('查看录音',()=>{$('modal').close();navigate(state.groupId,'recordings',r.id);},'text-button'),button('下载原始音频',()=>download(r),'text-button'),button('删除服务器录音…',()=>confirmAction('删除这条录音？','服务器上的这份音频将永久删除，手机原始音频不受影响。','删除录音',async()=>{await api(`/v1/spaces/${r.spaceId}/captures/${r.id}`,'DELETE');if(state.recordId===r.id){state.recordId=null;closePlayer();history.replaceState(null,'',groupLink(state.groupId));$('detail').hidden=true;$('workspace').classList.remove('has-detail');}await refresh();notify('服务器录音已删除');}),'danger'));modal(r.title,wrap);}
 async function download(r){const single=r.parts.length===1&&r.status==='received';const response=await fetch(single?r.parts[0].audioPath:r.downloadPath,{credentials:'same-origin'});if(!response.ok)throw Error('音频暂时无法下载，请刷新后重试。');const url=URL.createObjectURL(await response.blob());const a=node('a');a.href=url;a.download=r.title.replace(/[\\/:*?"<>|]/g,'_')+(single?'.'+(r.parts[0].extension||'m4a'):'.zip');a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function closePlayer(){if(playback){clearTimeout(playback.transcriptTimer);playback.audio.pause();if(playback.url)URL.revokeObjectURL(playback.url);playback=null;}}
+function hideDetail(){
+  closePlayer();
+  $('detail').hidden=true;
+  $('workspace').classList.remove('has-detail');
+}
 function openDetail(r){
   closePlayer();$('detail').hidden=false;$('workspace').classList.add('has-detail');const box=$('detailContent');box.replaceChildren(node('h3',r.title),node('p',groupPath(r.spaceId),'path'));
   const audioBox=node('div',undefined,'audio-box'),audio=node('audio');audio.preload='metadata';const play=button('播放',async()=>{if(!playback)return;if(!audio.paused||playback.waiting){audio.pause();playback.waiting=false;updatePlayer();}else if(!audio.src||audio.ended){await loadAudioPart(0,true);}else{await audio.play();}},'primary');play.disabled=!r.parts.length;
@@ -184,7 +189,10 @@ function updatePlayer(){const p=playback;if(!p)return;const r=p.record;if(r.stat
 }
 function stopEvents(){events?.close();events=null;streamGroup=null;}
 function subscribe(group){if(group===streamGroup)return;stopEvents();if(!group)return;streamGroup=group;events=new EventSource(`/v1/spaces/${group}/events`);let timer;for(const type of ['started','audio','completed','deleted'])events.addEventListener(type,()=>{clearTimeout(timer);timer=setTimeout(()=>refresh().catch(e=>notify(e.message,true)),200);});}
-$('closeDetail').onclick=()=>{closePlayer();navigate(state.groupId,state.tab);};
+$('closeDetail').onclick=()=>{
+  history.pushState(null,'',groupLink(state.groupId,state.tab));
+  readRoute().catch(e=>notify(e.message,true));
+};
 $('createRoot').onclick=()=>createGroup(null);$('createChild').onclick=()=>createGroup(state.groupId);$('invite').onclick=action(showInvites);
 $('groupSearch').oninput=renderTree;$('recordSearch').oninput=renderRecords;$('dateFilter').onchange=renderRecords;$('includeChildren').onchange=action(refresh);$('refresh').onclick=action(async()=>{await refresh();if(playback?.transcriptBox)await loadTranscript(playback.record,playback.transcriptBox,playback);notify('已刷新');});
 $('toggleNav').onclick=()=>$('sidebar').classList.toggle('open');
