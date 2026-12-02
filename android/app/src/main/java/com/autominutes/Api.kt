@@ -32,6 +32,19 @@ data class Pairing(val host: String, val port: Int, val fingerprint: String, val
     fun json() = JSONObject().put("host",host).put("port",port).put("fingerprint",fingerprint).put("token",token).put("spaceId",spaceId).put("spaceTitle",spaceTitle).put("groupName",groupName).put("discussionId",discussionId).put("discussionTitle",discussionTitle).put("teacherName",teacherName).put("memberStatus",memberStatus)
     companion object { fun parse(j: JSONObject) = Pairing(j.getString("host"),j.getInt("port"),j.getString("fingerprint"),j.optString("token"),j.stringOrNull("spaceId"),j.stringOrNull("spaceTitle"),j.stringOrNull("groupName"),j.stringOrNull("discussionId"),j.stringOrNull("discussionTitle"),j.stringOrNull("teacherName"),j.optString("memberStatus","joined")) }
 }
+// Both endpoints belong to this deployment. Only an existing group membership
+// pinned to the old Mac certificate can be carried over with its original token.
+internal fun Pairing.afterCampusMigration(): Pairing {
+    val oldPin = "7059d07a8a8277278962e3d5b39e361137b27314b515c4eaff13cda42162e212"
+    if (spaceId.isNullOrBlank() || token.isBlank() || host != "10.4.180.64" ||
+        port != 8765 || !fingerprint.equals(oldPin, ignoreCase = true)
+    ) return this
+    return copy(
+        host = "10.120.17.1",
+        fingerprint = "fd2a037a2e60cfabd22a51d8668bb8ec8d79fdd92db46dda1e46644ebc7a3308"
+    )
+}
+
 class PairingStore(context: Context, name: String = "pairing.enc") {
     private val atomic = AtomicFile(File(context.filesDir,name))
     private fun key(): SecretKey {
@@ -46,7 +59,7 @@ class PairingStore(context: Context, name: String = "pairing.enc") {
         val bytes=Base64.decode(atomic.openRead().bufferedReader().use { it.readText() },Base64.NO_WRAP)
         val iv=bytes.copyOfRange(0,12)
         val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,iv)) }
-        Pairing.parse(JSONObject(String(cipher.doFinal(bytes.copyOfRange(12,bytes.size)),Charsets.UTF_8)))
+        Pairing.parse(JSONObject(String(cipher.doFinal(bytes.copyOfRange(12,bytes.size)),Charsets.UTF_8))).afterCampusMigration()
     } catch (_: Exception) { null }
     fun save(pairing: Pairing) {
         val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE,key()) }
