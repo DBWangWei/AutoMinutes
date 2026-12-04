@@ -40,7 +40,7 @@ data class Entry(
     val speakers: List<Speaker> = emptyList(), val revisions: List<Revision> = emptyList(),
     val currentRawId: String? = null, val currentCleanedId: String? = null, val needsUpdate: Boolean = false,
     val error: String? = null, val pending: List<PendingOperation> = emptyList(), val conflict: Boolean = false,
-    val localAudioRemoved: Boolean = false, val deletePending: Boolean = false, val registered: Boolean = false, val uploadRequested: Boolean = false, val destinationId: String? = null, val destinationName: String? = null, val liveUpload: Boolean = false,
+    val localAudioRemoved: Boolean = false, val deletePending: Boolean = false, val registered: Boolean = false, val uploadRequested: Boolean = false, val destinationId: String? = null, val destinationName: String? = null, val liveUpload: Boolean = false, val liveTranscript: Boolean = false,
 ) {
     val raw get() = revisions.find { it.id == currentRawId }
     val cleaned get() = revisions.find { it.id == currentCleanedId }
@@ -54,7 +54,7 @@ data class Entry(
         .put("revisions",revisions.jsonArray { it.json() }).put("currentRawId",currentRawId ?: JSONObject.NULL)
         .put("currentCleanedId",currentCleanedId ?: JSONObject.NULL).put("needsUpdate",needsUpdate)
         .put("error",error ?: JSONObject.NULL).put("pending",pending.jsonArray { it.json() }).put("conflict",conflict)
-        .put("localAudioRemoved",localAudioRemoved).put("deletePending",deletePending).put("registered",registered).put("uploadRequested",uploadRequested).put("destinationId",destinationId).put("destinationName",destinationName).put("liveUpload",liveUpload)
+        .put("localAudioRemoved",localAudioRemoved).put("deletePending",deletePending).put("registered",registered).put("uploadRequested",uploadRequested).put("destinationId",destinationId).put("destinationName",destinationName).put("liveUpload",liveUpload).put("liveTranscript",liveTranscript)
     fun manifest() = JSONObject().put("id",id).put("title",title).put("kind",kind).put("createdAt",createdAt)
         .put("durationMs",durationMs).put("parts",parts.jsonArray { it.manifest() })
 
@@ -81,7 +81,7 @@ data class Entry(
             revisions=j.optJSONArray("revisions")?.objects()?.map(Revision::parse) ?: emptyList(),
             currentRawId=j.stringOrNull("currentRawId"),currentCleanedId=j.stringOrNull("currentCleanedId"),needsUpdate=j.optBoolean("needsUpdate"),
             error=j.stringOrNull("error"),pending=j.optJSONArray("pending")?.objects()?.map(PendingOperation::parse) ?: emptyList(),
-            conflict=j.optBoolean("conflict"),localAudioRemoved=j.optBoolean("localAudioRemoved"),deletePending=j.optBoolean("deletePending"),registered=j.optBoolean("registered"),uploadRequested=j.optBoolean("uploadRequested",j.optBoolean("registered")),destinationId=j.stringOrNull("destinationId"),destinationName=j.stringOrNull("destinationName"),liveUpload=j.optBoolean("liveUpload"))
+            conflict=j.optBoolean("conflict"),localAudioRemoved=j.optBoolean("localAudioRemoved"),deletePending=j.optBoolean("deletePending"),registered=j.optBoolean("registered"),uploadRequested=j.optBoolean("uploadRequested",j.optBoolean("registered")),destinationId=j.stringOrNull("destinationId"),destinationName=j.stringOrNull("destinationName"),liveUpload=j.optBoolean("liveUpload"),liveTranscript=j.optBoolean("liveTranscript"))
     }
 }
 

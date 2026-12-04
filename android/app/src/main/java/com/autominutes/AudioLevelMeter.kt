@@ -19,7 +19,7 @@ import kotlin.math.ceil
 import kotlin.math.log10
 
 @Composable
-fun AudioLevelMeter(level: Float, paused: Boolean) {
+fun AudioLevelMeter(level: Float, paused: Boolean, compact: Boolean=false) {
     // Logarithmic display makes ordinary speech visible without changing recorded audio.
     // This is relative digital amplitude, not a calibrated sound-pressure measurement.
     val amplitude=if(level.isFinite()) level.coerceIn(0f,1f) else 0f
@@ -30,7 +30,7 @@ fun AudioLevelMeter(level: Float, paused: Boolean) {
     val active=MaterialTheme.colorScheme.primary
     val inactive=MaterialTheme.colorScheme.surfaceVariant
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+        if(!compact) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
             Text("麦克风音量",style=MaterialTheme.typography.labelMedium)
             Text(if(paused) "已暂停" else "实时",style=MaterialTheme.typography.labelMedium)
         }

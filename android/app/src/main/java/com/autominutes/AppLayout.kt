@@ -38,15 +38,15 @@ object AppLayout {
 @Composable
 fun DetailBar(backLabel: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .padding(start = AppLayout.pageInset - 12.dp, end = AppLayout.pageInset),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 8.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {
-        androidx.compose.material3.IconButton(
-            modifier = Modifier.size(AppLayout.actionSlot), onClick = onBack
-        ) { ActionGlyph("back", "返回") }
+        androidx.compose.material3.IconButton(modifier = Modifier.size(AppLayout.actionSlot), onClick = onBack) {
+            Glyph("back", Am.ink, 24.dp, "返回")
+        }
         androidx.compose.material3.Text(
-            backLabel, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+            backLabel, Modifier.weight(1f).padding(start = 4.dp), fontSize = androidx.compose.ui.unit.TextUnit(17f, androidx.compose.ui.unit.TextUnitType.Sp),
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = Am.ink,
             maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
         actions()

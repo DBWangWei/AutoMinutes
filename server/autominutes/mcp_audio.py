@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 from typing import Any, Annotated
 from .capture_transcripts import TranscriptSegment
+from .models import AUDIO_MIME
 
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -149,11 +150,11 @@ def install_mcp(app, store):
     @mcp.tool(annotations=readonly)
     def get_transcript(ctx:Context,recording_id:UUID)->dict[str,Any]:
         """Read server transcription with timestamps and anonymous speaker labels, or its queue status."""
-        from .capture_transcripts import read
+        from .capture_transcripts import for_capture
         who=principal(ctx)
         with store.lock:
             value=recording(who['owner'],recording_id)
-            return read(store.db,recording_id) if value['status']=='received' else {'status':'awaiting_upload','segments':[]}
+            return for_capture(store.db,value)
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False,destructiveHint=True,idempotentHint=False,openWorldHint=False))
     def update_transcript(ctx:Context,recording_id:UUID,segments:Annotated[list[TranscriptSegment],Field(min_length=1,max_length=20000)])->dict[str,Any]:
@@ -203,7 +204,7 @@ def install_mcp(app, store):
             part=value['parts'][row['part_index']];ext=part.get('extension','m4a')
             path=store.directory/'captures'/value['id']/f"part-{part['index']:04d}.{ext}"
             if not path.is_file():raise HTTPException(404,'Audio unavailable')
-            mime={'m4a':'audio/mp4','mp4':'audio/mp4','mp3':'audio/mpeg','wav':'audio/wav','ogg':'audio/ogg','flac':'audio/flac','aac':'audio/aac','webm':'audio/webm'}[ext]
+            mime=AUDIO_MIME[ext]
             return FileResponse(path,media_type=mime,filename=path.name,headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
 
     transport=mcp.streamable_http_app()

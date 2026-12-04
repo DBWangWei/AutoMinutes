@@ -10,6 +10,12 @@ def initialize(db):
     db.execute('''CREATE TABLE IF NOT EXISTS capture_transcripts(
         capture_id TEXT PRIMARY KEY, status TEXT NOT NULL, result TEXT,
         error TEXT, updated REAL NOT NULL DEFAULT 0)''')
+    db.execute('''CREATE TABLE IF NOT EXISTS capture_live_transcripts(
+        capture_id TEXT NOT NULL, part_index INTEGER NOT NULL, segments TEXT NOT NULL,
+        updated REAL NOT NULL, PRIMARY KEY(capture_id,part_index))''')
+    db.execute('''CREATE TABLE IF NOT EXISTS capture_stream_state(
+        capture_id TEXT PRIMARY KEY, next_part INTEGER NOT NULL, finalized INTEGER NOT NULL,
+        segments TEXT NOT NULL, model TEXT NOT NULL, updated REAL NOT NULL)''')
 
 
 def read(db, cid, since=None):
@@ -20,6 +26,30 @@ def read(db, cid, since=None):
     row=db.execute('SELECT status,result,error,updated FROM capture_transcripts WHERE capture_id=?',(str(cid),)).fetchone()
     if not row:return {'status':'queued','segments':[]}
     return {**(json.loads(row[1]) if row[1] else {}),'status':row[0],'error':row[2],'updatedAt':row[3]}
+
+
+def for_capture(db, data, since=None):
+    if data['status'] == 'received':
+        final = read(db, data['id'], since)
+        if final['status'] in ('ready', 'failed') or not data.get('liveTranscript'):
+            return final
+    elif not data.get('liveTranscript'):
+        return {'status': 'awaiting_upload', 'segments': []}
+    stream = db.execute('SELECT segments,model,updated FROM capture_stream_state WHERE capture_id=?',
+                        (data['id'],)).fetchone()
+    if stream:
+        if stream[2] == since:
+            return {'status': 'live', 'updatedAt': stream[2], 'unchanged': True}
+        return {'status': 'live', 'updatedAt': stream[2], 'model': stream[1],
+                'segments': json.loads(stream[0]), 'timing': 'approximate'}
+    version = db.execute('SELECT max(updated) FROM capture_live_transcripts WHERE capture_id=?',
+                         (data['id'],)).fetchone()[0] or 0
+    if version == since:
+        return {'status': 'live', 'updatedAt': version, 'unchanged': True}
+    rows = db.execute('SELECT segments FROM capture_live_transcripts WHERE capture_id=? ORDER BY part_index',
+                      (data['id'],))
+    return {'status': 'live', 'updatedAt': version,
+            'segments': [segment for row in rows for segment in json.loads(row[0])]}
 
 
 def retry(db,cid):
@@ -37,8 +67,7 @@ def install(router,store,member,owner_credential,owned):
         if data['status']=='deleted':raise HTTPException(410,'Recording deleted')
         return data
     def value(data,since=None):
-        if data['status']!='received':return {'status':'awaiting_upload','segments':[]}
-        return read(store.db,data['id'],since)
+        return for_capture(store.db,data,since)
     @router.get('/captures/{capture_id}/transcript')
     def student(capture_id:UUID,response:Response,since:float|None=Query(None,ge=0,allow_inf_nan=False),current=Depends(member)):
         response.headers['Cache-Control']='no-store'

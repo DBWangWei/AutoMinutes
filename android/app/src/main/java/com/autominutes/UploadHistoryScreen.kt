@@ -21,6 +21,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -60,65 +64,72 @@ private data class UploadRow(val target:Pairing,val record:JSONObject,val local:
         return
     }
     var addHeight by remember { mutableIntStateOf(0) }
-    val addClearance = if (onAdd == null) 0.dp else with(LocalDensity.current) { maxOf(80.dp, addHeight.toDp()) }
+    val addClearance = if (onAdd == null) 0.dp else with(LocalDensity.current) { addHeight.toDp() + 40.dp }
+    fun tone(status:String)=when(status){"已上传"->ChipTone.Blue;"上传中"->ChipTone.Blue;"待重试"->ChipTone.Fail;else->ChipTone.Local}
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             toolbar?.invoke({ tasks.run { refresh() } }, busy)
-            LazyColumn(
-                Modifier.weight(1f),
-                state = historyScroll,
-                contentPadding = PaddingValues(
-                    start = AppLayout.pageInset, end = AppLayout.pageInset,
-                    bottom = 16.dp
-                )
-            ) {
+            LazyColumn(Modifier.weight(1f), state = historyScroll, contentPadding = PaddingValues(bottom = addClearance + 16.dp)) {
                 item {
-                    Column(Modifier.padding(top = 12.dp, bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Heading(group?.groupTitle() ?: "我的上传")
+                    Column(Modifier.padding(horizontal = Am.gutter).padding(top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        group?.groupParents()?.takeIf(String::isNotBlank)?.let { Text(it, fontSize = 12.sp, color = Am.muted) }
+                        Text(group?.groupTitle() ?: "我的上传", fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, color = Am.ink)
                         group?.let {
-                            val subtitle = listOfNotNull(it.teacherName, it.groupParents().takeIf(String::isNotBlank)).joinToString(" · ")
-                            if (subtitle.isNotBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("我上传的音频", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
+                            val joined = it.memberStatus == "joined"
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 2.dp)) {
+                                Text(when (it.memberStatus) { "joined" -> "● 已加入"; "left" -> "● 已退出"; "closed" -> "● 已关闭"; else -> "● ${it.memberStatus}" },
+                                    fontSize = 12.sp, color = if (joined) Am.ok else Am.muted)
+                                Text(listOfNotNull(it.teacherName, if (joined) "老师能看到你交到这里的录音" else null).joinToString(" · "), fontSize = 12.sp, color = Am.muted)
+                            }
                         }
-                        if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-            if(visible.isEmpty())item{Column(Modifier.fillMaxWidth().padding(vertical=50.dp),horizontalAlignment=Alignment.CenterHorizontally){Text("暂无上传记录",style=MaterialTheme.typography.titleMedium);Text("选择本地录音并上传后，会出现在这里。",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}}
-            items(visible,key={it.id}){row->
-                val status=label(row)
-                Column(Modifier.fillMaxWidth().clickable(enabled = status != "已撤回", onClickLabel = "打开音频详情") { transcript = row }.padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(row.record.optString("title"),style=MaterialTheme.typography.titleMedium);Text(runCatching {java.time.OffsetDateTime.parse(row.record.optString("createdAt")).atZoneSameInstant(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM月dd日 HH:mm"))}.getOrDefault(row.record.optString("createdAt").take(16)),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Box{IconButton(modifier=Modifier.size(AppLayout.actionSlot),onClick={menu=row.id}){ActionGlyph("more","录音操作")};DropdownMenu(expanded=menu==row.id,onDismissRequest={menu=null}){
-                        if(status!="已撤回")DropdownMenuItem(text={Text("查看转写文字")},onClick={menu=null;transcript=row})
-                        DropdownMenuItem(text={Text("查看上传详情")},onClick={menu=null;details=row})
-                        if(status=="待重试"&&row.local!=null)DropdownMenuItem(text={Text("重试上传")},onClick={menu=null;SyncWorker.enqueue(context,row.local.id,true)})
-                        if(status!="已撤回")DropdownMenuItem(text={Text(if(pending(row))"重试撤回" else "撤回上传",color=MaterialTheme.colorScheme.error)},onClick={menu=null;withdrawing=row})
-                    }}}
-                    if(group==null)Text(row.target.groupTitle(),style=MaterialTheme.typography.bodyMedium)
-                    if(group==null&&row.target.groupParents().isNotBlank())Text(row.target.groupParents(),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                    if(status!="已上传")Text(status,style=MaterialTheme.typography.labelLarge,color=if(status in setOf("已撤回","等待撤回"))MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
-                    if(status=="上传中")LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
-                    if(status=="已撤回")Text(if(row.local!=null&&!row.local.localAudioRemoved)"本地音频保留" else "服务器副本已撤回",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                };HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                if (message.isNotBlank()) item { Banner(message, null) }
+                item { val active = visible.count { label(it) != "已撤回" }
+                    SectionLabel(if (group != null) "我交到这里的录音 · $active" else "上传记录 · $active") }
+                if (visible.isEmpty()) item {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 40.dp, horizontal = Am.gutter), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("还没有交过录音", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Am.ink)
+                        Text(if (onAdd != null) "点下方按钮，从手机里选录音或导入文件。" else "上传后的录音会出现在这里。", fontSize = 13.sp, color = Am.muted)
+                    }
+                }
+                items(visible, key = { it.id }) { row ->
+                    val status = label(row)
+                    Row(Modifier.fillMaxWidth().clickable(enabled = status != "已撤回", onClickLabel = "打开录音") { transcript = row }
+                        .heightIn(min = 64.dp).padding(start = Am.gutter, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(displayTitle(row.record.optString("title")), fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
+                                color = if (status == "已撤回") Am.muted else Am.ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text(listOfNotNull(shortDate(row.record.optString("createdAt")).let { if (isAutoTitle(row.record.optString("title"))) it.substringBefore(" ") else it }, row.local?.durationMs?.takeIf { it > 0 }?.let(::formatTime),
+                                if (group == null) row.target.groupTitle() else null).joinToString(" · "), fontSize = 12.sp, color = Am.muted, maxLines = 1)
+                        }
+                        StatusChip(status, tone(status))
+                        Box {
+                            IconButton(modifier = Modifier.size(AppLayout.actionSlot), onClick = { menu = row.id }) { Glyph("more", Am.muted, 20.dp, "录音操作") }
+                            DropdownMenu(expanded = menu == row.id, onDismissRequest = { menu = null }) {
+                                if (status != "已撤回") DropdownMenuItem(text = { Text("打开文字稿") }, onClick = { menu = null; transcript = row })
+                                DropdownMenuItem(text = { Text("上传详情") }, onClick = { menu = null; details = row })
+                                if (status == "待重试" && row.local != null) DropdownMenuItem(text = { Text("重试上传") }, onClick = { menu = null; SyncWorker.enqueue(context, row.local.id, true) })
+                                if (status != "已撤回") DropdownMenuItem(text = { Text(if (pending(row)) "重试撤回" else "从组里撤回", color = Am.danger) }, onClick = { menu = null; withdrawing = row })
+                            }
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(start = Am.gutter), color = Am.line)
+                }
             }
-            }
-            if (onAdd != null) Spacer(Modifier.height(addClearance))
         }
         if (onAdd != null) {
-            ExtendedFloatingActionButton(
-                onClick = onAdd,
-                modifier = Modifier.align(Alignment.BottomEnd)
-                    .onSizeChanged { addHeight = it.height }
-                    .padding(end = AppLayout.pageInset, bottom = 24.dp),
-                shape = RoundedCornerShape(16.dp),
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                icon = { Text("+", fontSize = 24.sp) },
-                text = { Text("添加音频", fontSize = 16.sp) }
-            )
+            Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp).onSizeChanged { addHeight = it.height }
+                .shadow(10.dp, RoundedCornerShape(28.dp), ambientColor = Am.blue, spotColor = Am.blue)
+                .clip(RoundedCornerShape(28.dp)).background(Am.blue).clickable(onClickLabel = "交录音到这个组", onClick = onAdd)
+                .heightIn(min = 52.dp).padding(horizontal = 22.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Glyph("plus", androidx.compose.ui.graphics.Color.White, 18.dp)
+                Text("交录音到这个组", color = androidx.compose.ui.graphics.Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
     details?.let{row->AlertDialog(onDismissRequest={details=null},title={Text("上传详情")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){Text(row.record.optString("title"));Text("目标组：${row.target.groupLabel()}");Text("状态：${label(row)}");row.local?.error?.let{Text(it,color=MaterialTheme.colorScheme.error)};Text(if(row.local!=null&&!row.local.localAudioRemoved)"手机上仍有原始音频。" else "此记录来自服务器上传历史。")}},confirmButton={TextButton(onClick={details=null}){Text("关闭")}})}
-    withdrawing?.let{row->AlertDialog(onDismissRequest={withdrawing=null},title={Text("撤回这次上传？")},text={Text("服务器上的这份音频将被删除。手机原始音频保留，之后可重新选择组上传。离线时会等待网络恢复。")},confirmButton={TextButton(onClick={tasks.run{val local=repo.entries.value.firstOrNull{it.remoteId==row.id};check(local?.isDraft!=true){"请先结束录音，再撤回上传。"};queueWithdrawal(context,row.target,row.id,local?.id);withdrawing=null;tick++;tasks.message("已请求撤回，完成后会更新记录。")}}){Text("撤回上传")}},dismissButton={TextButton(onClick={withdrawing=null}){Text("取消")}})}
+    withdrawing?.let{row->AlertDialog(onDismissRequest={withdrawing=null},title={Text("从组里撤回？")},text={Text("老师将看不到这条录音。手机上的原始音频会保留，之后可以重新上传。没网时会等联网后再撤回。")},confirmButton={TextButton(onClick={tasks.run{val local=repo.entries.value.firstOrNull{it.remoteId==row.id};check(local?.isDraft!=true){"请先结束录音，再撤回上传。"};queueWithdrawal(context,row.target,row.id,local?.id);withdrawing=null;tick++;tasks.message("已请求撤回，完成后会更新记录。")}}){Text("撤回",color=Am.danger)}},dismissButton={TextButton(onClick={withdrawing=null}){Text("取消")}})}
 }

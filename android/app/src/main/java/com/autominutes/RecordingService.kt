@@ -52,7 +52,7 @@ class RecordingService: Service() {
     }
     override fun onStartCommand(intent: Intent?,flags: Int,startId: Int): Int {
         when(intent?.action) {
-            START -> if(recorder==null && !stopping) startCapture(intent.getBooleanExtra("liveUpload",false),intent.getStringExtra("target")?.let { Pairing.parse(JSONObject(it)) })
+            START -> if(recorder==null && !stopping) startCapture(intent.getBooleanExtra("liveUpload",false),intent.getStringExtra("target")?.let { Pairing.parse(JSONObject(it)) },intent.getBooleanExtra("liveTranscript",false))
             PAUSE -> pauseResume()
             STOP -> endCapture()
         }
@@ -69,8 +69,8 @@ class RecordingService: Service() {
             .addAction(android.R.drawable.ic_media_pause,"结束录音",action(STOP,2)).build()
     }
     @Suppress("DEPRECATION") private fun newRecorder(): MediaRecorder = if(Build.VERSION.SDK_INT>=31) MediaRecorder(this) else MediaRecorder()
-    private fun startCapture(liveUpload: Boolean,target: Pairing?) {
-        val draft=Entry(title="录音 ${java.time.LocalDateTime.now().toString().replace('T',' ').take(16)}",status="recording",liveUpload=liveUpload,uploadRequested=liveUpload)
+    private fun startCapture(liveUpload: Boolean,target: Pairing?,liveTranscript:Boolean) {
+        val draft=Entry(title="录音 ${java.time.LocalDateTime.now().toString().replace('T',' ').take(16)}",status="recording",liveUpload=liveUpload,uploadRequested=liveUpload,liveTranscript=liveUpload&&liveTranscript)
         entryId=draft.id;repo.put(draft)
         try {
             if(liveUpload) {
@@ -90,7 +90,7 @@ class RecordingService: Service() {
                     candidate.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                     candidate.setAudioChannels(1);candidate.setAudioSamplingRate(rate);candidate.setAudioEncodingBitRate(48000)
                     candidate.setOutputFile(currentFile!!.absolutePath)
-                    candidate.setMaxFileSize(if(liveUpload) 60000L else 720000L)
+                    candidate.setMaxFileSize(when { draft.liveTranscript -> 28000L; liveUpload -> 60000L; else -> 720000L })
                     candidate.setOnInfoListener { _,what,_ ->
                         if(stopping) return@setOnInfoListener
                         when(what) {
@@ -200,7 +200,7 @@ class RecordingService: Service() {
         const val STOP="com.autominutes.STOP"
         private val mutable=MutableStateFlow(CaptureState())
         val state=mutable.asStateFlow()
-        fun start(context: Context,liveUpload: Boolean=false,target: Pairing?=null) = context.startForegroundService(Intent(context,RecordingService::class.java).setAction(START).putExtra("liveUpload",liveUpload).putExtra("target",target?.json()?.toString()))
+        fun start(context: Context,liveUpload: Boolean=false,target: Pairing?=null, liveTranscript:Boolean=false) = context.startForegroundService(Intent(context,RecordingService::class.java).setAction(START).putExtra("liveUpload",liveUpload).putExtra("liveTranscript",liveTranscript).putExtra("target",target?.json()?.toString()))
         fun action(context: Context,action: String) = context.startService(Intent(context,RecordingService::class.java).setAction(action))
         fun playableDuration(file: File): Long {
             val retriever=MediaMetadataRetriever()

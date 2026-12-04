@@ -144,7 +144,7 @@ def install_accounts(app, store):
     async def no_cache(request, call_next):
         response = await call_next(request)
         if request.url.path.startswith('/v1/'):
-            response.headers['Cache-Control'] = 'no-store'
+            response.headers.setdefault('Cache-Control', 'no-store')
         return response
 
     @app.post('/v1/auth/register')

@@ -24,6 +24,9 @@
                 <data android:scheme="autominutes" android:host="join" />
             </intent-filter>
         </activity>
+        <activity android:name=".ScanActivity" android:exported="false"
+            android:screenOrientation="portrait" android:theme="@style/Theme.AutoMinutes.Scan"
+            android:windowSoftInputMode="stateAlwaysHidden" />
         <service android:name=".RecordingService" android:exported="false"
             android:foregroundServiceType="microphone" />
         <provider android:name="androidx.core.content.FileProvider"

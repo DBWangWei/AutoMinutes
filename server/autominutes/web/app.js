@@ -1,4 +1,75 @@
 'use strict';
+// Schedule decoded live parts on one audio clock, with a bounded look-ahead.
+class LiveAudioQueue {
+  constructor(record,onChange,onError){
+    this.record=record;this.onChange=onChange;this.onError=onError;
+    this.context=new (window.AudioContext||window.webkitAudioContext)();
+    this.nodes=[];this.buffers=new Map();this.serial=0;this.playing=false;this.waiting=false;this.ended=false;
+    this.index=0;this.offset=0;this.lastPosition=0;this.timer=setInterval(()=>{if(this.playing)this.onChange();},150);
+  }
+  get positionMs(){
+    const time=this.context.currentTime;
+    const active=this.nodes.find(n=>time>=n.at&&time<n.end);
+    return active?active.part.startMs+(active.offset+time-active.at)*1000:this.lastPosition;
+  }
+  async play(index=0,offset=0){
+    this.pause();for(const key of this.buffers.keys())if(key<index||key>=index+3)this.buffers.delete(key);const token=this.serial;this.index=index;this.offset=offset;this.next=index;
+    this.lastPosition=(this.record.parts[index]?.startMs||0)+offset*1000;
+    this.playing=true;this.waiting=false;this.ended=false;this.endTime=0;
+    await this.context.resume();if(token!==this.serial)return;
+    this.onChange();this.pump();
+  }
+  pause(){
+    const time=this.context.currentTime,active=this.nodes.find(n=>time>=n.at&&time<n.end);
+    this.lastPosition=this.positionMs;
+    if(active){this.index=active.index;this.offset=active.offset+time-active.at;}
+    else if(this.nodes.length){this.index=this.nodes[0].index;this.offset=this.nodes[0].offset;}
+    this.playing=false;this.waiting=false;this.serial++;
+    for(const n of this.nodes){n.source.onended=null;try{n.source.stop();}catch{}n.source.disconnect();}
+    this.nodes=[];this.onChange();
+  }
+  resume(){return this.play(this.ended?0:this.index,this.ended?0:this.offset);}
+  update(record){this.record=record;if(this.playing)this.pump();}
+  async buffer(index){
+    if(!this.buffers.has(index)){
+      const part=this.record.parts[index];
+      const task=fetch(part.audioPath,{credentials:'same-origin'}).then(r=>{if(!r.ok)throw Error('音频暂时无法读取，请重试。');return r.arrayBuffer();}).then(b=>this.context.decodeAudioData(b));
+      this.buffers.set(index,task);task.catch(()=>this.buffers.delete(index));
+    }
+    return this.buffers.get(index);
+  }
+  async pump(){
+    const token=this.serial;if(!this.playing||this.pumping===token)return;this.pumping=token;
+    try{
+      while(this.playing&&token===this.serial&&this.nodes.length<3&&this.next<this.record.parts.length){
+        const index=this.next,part=this.record.parts[index],buffer=await this.buffer(index);
+        if(!this.playing||token!==this.serial)return;
+        const offset=index===this.index?Math.min(this.offset,buffer.duration):0;
+        if(offset>=buffer.duration){this.next++;continue;}
+        const at=Math.max(this.context.currentTime+.03,this.endTime||0),source=this.context.createBufferSource();
+        source.buffer=buffer;source.connect(this.context.destination);
+        const item={source,index,part,offset,at,end:at+buffer.duration-offset};
+        this.nodes.push(item);this.next++;this.endTime=item.end;this.waiting=false;
+        source.onended=()=>{
+          if(token!==this.serial)return;
+          this.nodes=this.nodes.filter(n=>n!==item);source.disconnect();
+          this.lastPosition=part.startMs+buffer.duration*1000;this.index=index+1;this.offset=0;
+          for(const key of this.buffers.keys())if(key<=index)this.buffers.delete(key);
+          if(!this.nodes.length&&this.next>=this.record.parts.length){
+            this.waiting=this.record.status!=='received';this.ended=!this.waiting;this.playing=this.waiting;
+          }
+          this.onChange();this.pump();
+        };
+        source.start(at,offset);
+      }
+      if(!this.nodes.length&&this.playing){this.waiting=this.record.status!=='received';if(!this.waiting){this.playing=false;this.ended=true;}}
+      this.onChange();
+    }catch(e){if(token===this.serial){this.pause();this.onError(e);}}
+    finally{if(this.pumping===token)this.pumping=null;}
+  }
+  dispose(){this.pause();clearInterval(this.timer);this.buffers.clear();this.context.close();}
+}
+
 const $ = id => document.getElementById(id);
 const state = {user:null,csrf:'',groups:[],groupId:null,tab:'recordings',records:[],overview:null,recordId:null,generation:0,loading:false,authMode:'login'};
 const legacyCredential = new URLSearchParams(location.hash.slice(1)).get('receiver') || sessionStorage.getItem('autominutes.receiver') || '';
@@ -12,6 +83,12 @@ function time(ms){const total=Math.max(0,Math.floor(ms/1000));return `${Math.flo
 function node(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
 function notify(text,error=false){clearTimeout(toastTimer);$('status').textContent=text;$('status').classList.toggle('error',error);$('status').hidden=!text;toastTimer=setTimeout(()=>$('status').hidden=true,6000);}
 function action(fn){return async e=>{e?.preventDefault();try{await fn(e);}catch(error){notify(error.message,true);}};}
+const TRANSCRIPT_CHIP={ready:['正式稿','ok'],live:['实时稿','local'],running:['转写中','wait'],queued:['排队中','wait'],awaiting_upload:['等待上传','local'],failed:['转写失败','fail']};
+function chip(text,tone,dot=true){return node('span',text,'chip '+tone+(dot?'':' plain'));}
+function svgIcon(d,size=16,fill=false){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width',size);svg.setAttribute('height',size);svg.setAttribute('aria-hidden','true');const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',d);if(fill){p.setAttribute('fill','currentColor');}else{p.setAttribute('fill','none');p.setAttribute('stroke','currentColor');p.setAttribute('stroke-width','2');p.setAttribute('stroke-linecap','round');p.setAttribute('stroke-linejoin','round');}svg.append(p);return svg;}
+const ICON={play:'M8 5v14l11-7z',pause:'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z',more:'M5 12h.01M12 12h.01M19 12h.01',down:'m6 9 6 6 6-6'};
+function speakerClass(label){const n=Number((label||'').match(/\d+/)?.[0]);return 's'+((Number.isFinite(n)&&n>0?n-1:[...(label||'')].reduce((a,c)=>a+c.charCodeAt(0),0))%4+1);}
+const closeDetailButton=$('closeDetail');
 function button(text,fn,cls='secondary'){const b=node('button',text,cls);b.type='button';b.onclick=action(fn);return b;}
 async function api(path,method='GET',body){
   const generation=state.generation;
@@ -45,7 +122,7 @@ function renderTree(){
     const matches=!query||groupPath(g.id).toLowerCase().includes(query)||state.groups.some(child=>path(child.id).some(p=>p.id===g.id)&&child.title.toLowerCase().includes(query));if(!matches)continue;
     const row=node('div',undefined,'tree-row'+(state.groupId===g.id?' active':''));row.style.paddingLeft=`${depth*14}px`;
     const children=state.groups.some(c=>c.parentId===g.id);const toggle=button('',()=>{collapsed.has(g.id)?collapsed.delete(g.id):collapsed.add(g.id);renderTree();},'toggle');toggle.disabled=!children;toggle.setAttribute('aria-label',(collapsed.has(g.id)?'展开':'折叠')+g.title);if(children){toggle.setAttribute('aria-expanded',String(!collapsed.has(g.id)));toggle.append(treeIcon('chevron'));}row.append(toggle);
-    const link=node('a');link.href=groupLink(g.id);link.title=groupPath(g.id);if(state.groupId===g.id)link.setAttribute('aria-current','page');const icon=treeIcon('folder');link.append(icon,node('span',g.title,'tree-title'));row.append(link);tree.append(row);if(!collapsed.has(g.id)||query)add(g.id,depth+1);
+    const link=node('a');link.href=groupLink(g.id);link.title=groupPath(g.id);if(state.groupId===g.id)link.setAttribute('aria-current','page');const icon=treeIcon('folder');link.append(icon,node('span',g.title,'tree-title'));if(g.recordingCount)link.append(node('span',String(g.recordingCount),'tree-count'));row.append(link);tree.append(row);if(!collapsed.has(g.id)||query)add(g.id,depth+1);
   }}add(null,0);
   if(!state.groups.length)tree.append(node('p','创建一个组，开始接收录音。','section-note'));
   else if(!tree.childElementCount)tree.append(node('p','没有找到匹配的组。','section-note'));
@@ -54,8 +131,13 @@ async function readRoute(){
   if(!state.user)return;const params=new URLSearchParams(location.hash.slice(1));const group=params.get('group');const tab=params.get('tab')||'recordings';const record=params.get('record');
   const groupChanged=state.groupId!==group;state.groupId=state.groups.some(g=>g.id===group)?group:null;state.tab=['recordings','members','settings'].includes(tab)?tab:'recordings';if(!state.groupId)state.tab='recordings';
   if(groupChanged){state.records=[];state.overview=null;state.generation++;}
-  if(groupChanged||state.recordId!==record){hideDetail();state.recordId=record;}
-  $('sidebar').classList.remove('open');renderTree();renderHeader();await refresh();
+  if(groupChanged||state.recordId!==record){
+    const known=!groupChanged&&record?state.records.find(r=>r.id===record):null;
+    state.recordId=record;
+    // Switch the pane in place; collapsing it first reflows the whole grid and flickers.
+    if(known){if(playback?.record.id!==known.id)openDetail(known);}else hideDetail();
+  }
+  $('sidebar').classList.remove('open');renderTree();renderHeader();if(!groupChanged)renderRecords();await refresh();
 }
 function renderHeader(){
   const g=state.groups.find(g=>g.id===state.groupId);$('pageTitle').textContent=g?.title||'最近收到';$('breadcrumbs').replaceChildren();
@@ -73,7 +155,7 @@ async function refresh(){
   state.records=context.recordings;state.overview=overview;renderHeader();renderRecords();renderMembers();
   $('pageSubtitle').textContent=overview?`${overview.groups.reduce((sum,g)=>sum+g.members.length,0)} 位成员`:'按时间查看各组的讨论记录';
   $('updated').textContent='更新于 '+new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit'}).format(new Date());
-  if(state.recordId){const r=state.records.find(r=>r.id===state.recordId);if(r){if(playback?.record.id===r.id){playback.record=r;updatePlayer();if(playback.waiting&&playback.index+1<r.parts.length){playback.waiting=false;await loadAudioPart(playback.index+1,true);}}else openDetail(r);}else{closePlayer();state.recordId=null;$('detail').hidden=true;$('workspace').classList.remove('has-detail');}}
+  if(state.recordId){const r=state.records.find(r=>r.id===state.recordId);if(r){if(playback?.record.id===r.id){playback.record=r;playback.liveQueue?.update(r);updatePlayer();if(!playback.liveQueue&&playback.waiting&&playback.index+1<r.parts.length){playback.waiting=false;await loadAudioPart(playback.index+1,true);}}else openDetail(r);}else{closePlayer();state.recordId=null;$('detail').hidden=true;$('workspace').classList.remove('has-detail');}}
   subscribe(state.recordId?state.records.find(r=>r.id===state.recordId)?.spaceId:state.groupId);
 }
 function ongoing(r){return r.liveUpload&&r.status!=='received'&&['recording','paused'].includes(r.liveState);}
@@ -81,9 +163,14 @@ function renderRecords(){
   const q=$('recordSearch').value.trim().toLowerCase(),days=$('dateFilter').value;const cutoff=new Date();if(days==='1')cutoff.setHours(0,0,0,0);else cutoff.setDate(cutoff.getDate()-Number(days));
   const records=state.records.filter(r=>(r.title||'').toLowerCase().includes(q)&&(days==='all'||new Date(r.createdAt)>=cutoff)).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
   $('recordRows').replaceChildren();
-  for(const r of records){const row=node('tr',undefined,'record-row'+(r.id===state.recordId?' selected':''));const name=node('td');const open=node('a',r.title,'record-title');open.href=groupLink(state.groupId,'recordings',r.id);const links=node('div',undefined,'record-transcript-actions');links.append(button('查看转写',()=>openTranscript(r),'record-transcript-link'),button('下载转写',()=>downloadTranscript(r),'record-transcript-link'));name.append(open,links);if(ongoing(r))name.append(node('span','进行中','ongoing'));const source=node('td');source.append(node('span',r.deviceName||'上传设备'),node('span',groupPath(r.spaceId),'row-subtitle'));const actions=node('td');const more=button('⋯',()=>recordActions(r),'icon-button');more.setAttribute('aria-label',r.title+'的更多操作');actions.append(more);row.append(name,source,node('td',time(r.durationMs||0)),node('td',date(r.createdAt)),actions);$('recordRows').append(row);}
+  for(const r of records){const row=node('tr',undefined,'record-row'+(r.id===state.recordId?' selected':''));row.onclick=e=>{if(e.target.closest('button,a'))return;navigate(state.groupId,'recordings',r.id);};
+    const name=node('td');const open=node('a',r.title,'record-title');open.href=groupLink(state.groupId,'recordings',r.id);name.append(open);if(ongoing(r))name.append(chip('进行中','live'));
+    const source=node('td');source.append(node('span',r.deviceName||'上传设备'));if(!state.groupId||r.spaceId!==state.groupId)source.append(node('span',groupPath(r.spaceId),'row-subtitle'));
+    const [label,tone]=TRANSCRIPT_CHIP[r.transcriptStatus]||['—','local'];const tcell=node('td');tcell.append(r.transcriptStatus?chip(label,tone):node('span','—','muted'));
+    const actions=node('td');const more=button('',()=>recordActions(r),'icon-button');more.append(svgIcon(ICON.more,20));more.setAttribute('aria-label',r.title+'的更多操作');actions.append(more);
+    row.append(name,source,node('td',time(r.durationMs||0)),node('td',date(r.createdAt)),tcell,actions);$('recordRows').append(row);}
   $('recordCount').textContent=`${records.length} 条录音`;$('emptyState').hidden=records.length>0;$('emptyState').replaceChildren();
-  if(!records.length){const empty=$('emptyState');empty.append(node('h2',state.records.length?'没有找到录音':'这里还没有录音'),node('p',state.records.length?'试试其他名称或日期范围。':state.groupId?'邀请成员加入后，录音会出现在这里。':'先创建一个组，再邀请成员上传讨论录音。'));if(!state.records.length)empty.append(button(state.groupId?'邀请加入':'创建第一个组',()=>state.groupId?showInvites():createGroup(null),'primary'));}
+  if(!records.length){const empty=$('emptyState');empty.append(node('h2',state.records.length?'没有找到录音':'这里还没有录音'),node('p',state.records.length?'试试其他名称或日期范围。':state.groupId?'邀请成员加入后，录音会出现在这里。':state.groups.length?'学生交到任何一个组的录音都会出现在这里。':'先创建一个组，再邀请成员上传讨论录音。'));if(!state.records.length&&(state.groupId||!state.groups.length))empty.append(button(state.groupId?'邀请加入':'创建第一个组',()=>state.groupId?showInvites():createGroup(null),'primary'));}
 }
 function renderMembers(){
   $('members').replaceChildren();if(!state.overview)return;const members=state.overview.groups.flatMap(g=>g.members);for(const m of members){const row=node('div',undefined,'member-row');const info=node('div');info.append(node('strong',m.deviceName),node('p',m.lastSeen?'最近连接 '+date(m.lastSeen*1000):'尚未连接'));row.append(info,node('span',m.stale?'已加入':'在线','muted'));$('members').append(row);}if(!members.length)$('members').append(node('p','还没有成员加入。使用右上角的邀请按钮分享二维码或链接。','empty'));
@@ -107,28 +194,38 @@ function openTranscript(r){
   if(playback?.record.id!==r.id)openDetail(r);renderRecords();
   const section=$('detailContent').querySelector('.transcript-box');section.focus({preventScroll:true});section.scrollIntoView({block:'start',behavior:'instant'});
 }
-function recordActions(r){const wrap=node('div',undefined,'menu-actions');wrap.append(button('查看转写',()=>openTranscript(r),'text-button'),button('下载文字稿',()=>downloadTranscript(r),'text-button'),button('查看录音',()=>{$('modal').close();navigate(state.groupId,'recordings',r.id);},'text-button'),button('下载原始音频',()=>download(r),'text-button'),button('删除服务器录音…',()=>confirmAction('删除这条录音？','服务器上的这份音频将永久删除，手机原始音频不受影响。','删除录音',async()=>{await api(`/v1/spaces/${r.spaceId}/captures/${r.id}`,'DELETE');if(state.recordId===r.id){state.recordId=null;closePlayer();history.replaceState(null,'',groupLink(state.groupId));$('detail').hidden=true;$('workspace').classList.remove('has-detail');}await refresh();notify('服务器录音已删除');}),'danger'));modal(r.title,wrap);}
+function recordActions(r){const wrap=node('div',undefined,'menu-actions');wrap.append(button('打开录音和文字稿',()=>openTranscript(r),'text-button'),button('下载文字稿',()=>downloadTranscript(r),'text-button'),button('下载原始音频',()=>download(r),'text-button'),button('删除服务器录音…',()=>confirmAction('删除这条录音？','服务器上的这份音频将永久删除，手机原始音频不受影响。','删除录音',async()=>{await api(`/v1/spaces/${r.spaceId}/captures/${r.id}`,'DELETE');if(state.recordId===r.id){state.recordId=null;closePlayer();history.replaceState(null,'',groupLink(state.groupId));$('detail').hidden=true;$('workspace').classList.remove('has-detail');}await refresh();notify('服务器录音已删除');}),'danger'));modal(r.title,wrap);}
 async function download(r){const single=r.parts.length===1&&r.status==='received';const response=await fetch(single?r.parts[0].audioPath:r.downloadPath,{credentials:'same-origin'});if(!response.ok)throw Error('音频暂时无法下载，请刷新后重试。');const url=URL.createObjectURL(await response.blob());const a=node('a');a.href=url;a.download=r.title.replace(/[\\/:*?"<>|]/g,'_')+(single?'.'+(r.parts[0].extension||'m4a'):'.zip');a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-function closePlayer(){if(playback){clearTimeout(playback.transcriptTimer);playback.audio.pause();if(playback.url)URL.revokeObjectURL(playback.url);playback=null;}}
+function closePlayer(){if(playback){const old=playback;playback=null;clearTimeout(old.transcriptTimer);old.liveQueue?.dispose();old.audio.onloadedmetadata=null;old.audio.onerror=null;old.audio.pause();old.audio.removeAttribute('src');old.audio.load();if(old.url)URL.revokeObjectURL(old.url);}}
 function hideDetail(){
   closePlayer();
   $('detail').hidden=true;
   $('workspace').classList.remove('has-detail');
 }
 function openDetail(r){
-  closePlayer();$('detail').hidden=false;$('workspace').classList.add('has-detail');const box=$('detailContent');box.replaceChildren(node('h3',r.title),node('p',groupPath(r.spaceId),'path'));
-  const audioBox=node('div',undefined,'audio-box'),audio=node('audio');audio.preload='metadata';const play=button('播放',async()=>{if(!playback)return;if(!audio.paused||playback.waiting){audio.pause();playback.waiting=false;updatePlayer();}else if(!audio.src||audio.ended){await loadAudioPart(0,true);}else{await audio.play();}},'primary');play.disabled=!r.parts.length;
-  const line=node('div',undefined,'audio-position'),position=node('span','00:00 / '+time(r.durationMs||0));line.append(play,position);const seek=node('input',undefined,'timeline');seek.type='range';seek.min='0';seek.max=String(r.durationMs||1);seek.step='100';seek.value='0';seek.setAttribute('aria-label','录音播放位置');seek.disabled=!r.parts.length;
-  const note=node('p',undefined,'small');audioBox.append(line,seek,note,audio);box.append(audioBox);const connection=node('p',undefined,'connection-note');connection.hidden=true;box.append(connection);
-  const dl=node('dl');for(const [label,value] of [['上传来源',r.deviceName||'上传设备'],['录制时间',date(r.createdAt)],['时长',time(r.durationMs||0)]])dl.append(node('dt',label),node('dd',value));box.append(dl);
-  const transcriptDownload=button('下载文字稿',()=>downloadTranscript(r),'secondary full');transcriptDownload.disabled=true;transcriptDownload.title='转写完成后可下载';
-  const actions=node('div',undefined,'detail-actions');actions.append(transcriptDownload,button('下载原始音频',()=>download(playback?.record||r),'secondary full'),button('更多操作',()=>recordActions(playback?.record||r),'text-button'));box.append(actions);
+  closePlayer();$('detail').hidden=false;$('workspace').classList.add('has-detail');const box=$('detailContent');
+  const head=node('div',undefined,'d-head'),titles=node('div');titles.append(node('h3',r.title),node('p',groupPath(r.spaceId),'path'));
+  const tools=node('div',undefined,'d-tools'),menu=node('details',undefined,'dl-menu'),summary=node('summary','下载','secondary');summary.append(svgIcon(ICON.down,14));const list=node('div',undefined,'dl-list');
+  const transcriptDownload=button('文字稿',()=>{menu.open=false;return downloadTranscript(playback?.record||r);},'text-button');transcriptDownload.disabled=true;transcriptDownload.title='转写完成后可下载';
+  list.append(button('原始音频',()=>{menu.open=false;return download(playback?.record||r);},'text-button'),transcriptDownload);menu.append(summary,list);
+  const more=button('',()=>recordActions(playback?.record||r),'icon-button square');more.append(svgIcon(ICON.more,18));more.setAttribute('aria-label','更多操作');
+  tools.append(menu,more,closeDetailButton);head.append(titles,tools);
+  const meta=node('div',undefined,'d-meta');for(const [label,value] of [['上传者',r.deviceName||'上传设备'],['录制',date(r.createdAt)],['时长',time(r.durationMs||0)]]){const item=node('span',label+' ');item.append(node('b',value));meta.append(item);}
+  box.replaceChildren(head,meta);
+  const audioBox=node('div',undefined,'player'),audio=node('audio');audio.preload='auto';
+  const play=button('',async()=>{if(!playback)return;if(playback.loadingAudio){playback.wantPlay=!playback.wantPlay;updatePlayer();return;}if(playback.liveQueue){if(playback.liveQueue.playing)playback.liveQueue.pause();else await playback.liveQueue.resume();return;}if(!audio.paused||playback.waiting){audio.pause();playback.waiting=false;updatePlayer();}else if(!audio.src||audio.ended){await loadAudioPart(0,true);}else{await audio.play();}},'play');play.append(svgIcon(ICON.play,16,true));play.setAttribute('aria-label','播放');play.disabled=!r.parts.length;
+  const seek=node('input',undefined,'timeline');seek.type='range';seek.min='0';seek.max=String(r.durationMs||1);seek.step='100';seek.value='0';seek.setAttribute('aria-label','录音播放位置');seek.disabled=!r.parts.length;
+  const position=node('span','00:00 / '+time(r.durationMs||0),'time');audioBox.append(play,seek,position,audio);
+  const note=node('p',undefined,'small player-note');box.append(audioBox,note);const connection=node('p',undefined,'connection-note');connection.hidden=true;box.append(connection);
   playback={record:r,index:0,audio,url:null,play,position,seek,note,connection,waiting:false,serial:0,transcriptDownload};
-  const transcriptBox=node('section',undefined,'transcript-box');transcriptBox.tabIndex=-1;transcriptBox.setAttribute('aria-label','转写文字');transcriptBox.append(node('h3','转写文字'),node('p','正在获取转写…'));box.insertBefore(transcriptBox,dl);playback.transcriptBox=transcriptBox;loadTranscript(r,transcriptBox,playback);
-  audio.ontimeupdate=updatePlayer;audio.onplay=updatePlayer;audio.onpause=updatePlayer;audio.onerror=()=>{if(playback){playback.note.textContent='暂时无法播放，点击播放可重试。';audio.removeAttribute('src');playback.play.textContent='重试播放';}};
-  audio.onended=action(async()=>{if(!playback)return;if(playback.index+1<playback.record.parts.length)await loadAudioPart(playback.index+1,true);else{playback.waiting=playback.record.liveUpload&&playback.record.status!=='received';updatePlayer();}});
+  const transcriptBox=node('section',undefined,'transcript-box');transcriptBox.tabIndex=-1;transcriptBox.setAttribute('aria-label','文字稿');transcriptBox.append(transcriptHead(),node('p','正在获取文字稿…','muted'));box.append(transcriptBox);playback.transcriptBox=transcriptBox;loadTranscript(r,transcriptBox,playback);
+  audio.ontimeupdate=updatePlayer;audio.onplay=updatePlayer;audio.onpause=updatePlayer;audio.onerror=()=>{if(playback?.audio===audio){playback.loadingAudio=false;playback.wantPlay=false;playback.note.textContent='暂时无法播放，点击播放键重试。';playback.continuous=false;audio.removeAttribute('src');playback.play.setAttribute('aria-label','重试播放');}};
+  audio.onended=action(async()=>{if(playback?.audio!==audio)return;if(playback.continuous){updatePlayer();return;}if(playback.index+1<playback.record.parts.length)await loadAudioPart(playback.index+1,true);else{playback.waiting=playback.record.liveUpload&&playback.record.status!=='received';updatePlayer();}});
   seek.onchange=action(async()=>{if(!playback)return;const ms=Number(seek.value);const index=playback.record.parts.findIndex(p=>ms>=p.startMs&&ms<p.startMs+p.durationMs);const i=index<0?Math.max(0,playback.record.parts.length-1):index;await loadAudioPart(i,true,Math.max(0,(ms-playback.record.parts[i].startMs)/1000));});updatePlayer();
 }
+document.addEventListener('click',e=>{for(const m of document.querySelectorAll('details.dl-menu[open]'))if(!m.contains(e.target))m.open=false;});
+function transcriptHead(status){const h=node('div',undefined,'t-head');h.append(node('h3','文字稿'));if(status)h.append(node('span',status,'t-state'));return h;}
+async function seekTo(ms){const p=playback;if(!p||!p.record.parts.length)return;const index=p.record.parts.findIndex(x=>ms>=x.startMs&&ms<x.startMs+x.durationMs);const i=index<0?Math.max(0,p.record.parts.length-1):index;await loadAudioPart(i,true,Math.max(0,(ms-p.record.parts[i].startMs)/1000));}
 function scheduleTranscript(r,box,player,delay){
   clearTimeout(player.transcriptTimer);
   if(playback===player&&!document.hidden)player.transcriptTimer=setTimeout(()=>loadTranscript(r,box,player),delay);
@@ -141,27 +238,29 @@ async function loadTranscript(r,box,player){
   try{
     const result=await api(path+(player.transcriptUpdatedAt!=null?'?since='+encodeURIComponent(player.transcriptUpdatedAt):''));
     if(playback!==player||request!==player.transcriptRequest)return;
-    if(result.unchanged){box.querySelector('.transcript-offline')?.remove();scheduleTranscript(r,box,player,30000);return;}
+    if(result.unchanged){box.querySelector('.transcript-offline')?.remove();scheduleTranscript(r,box,player,result.status==='live'?2000:30000);return;}
     const previous=player.transcriptUpdatedAt,scroll=$('detail').scrollTop;
-    player.transcriptUpdatedAt=result.status==='ready'?result.updatedAt:null;
+    player.transcriptUpdatedAt=['ready','live'].includes(result.status)?result.updatedAt:null;
     player.transcriptDownload.disabled=result.status!=='ready';player.transcriptDownload.title=result.status==='ready'?'包含时间戳和说话人标签':'转写完成后可下载';
-    box.replaceChildren(node('h3','转写文字'));
-    if(result.status==='ready'){
-      box.append(node('p','转写内容可能包含人工或 Agent 修订，请对照原始音频核实。','small'));
+    box.replaceChildren(transcriptHead());
+    if(['ready','live'].includes(result.status)){
+      const live=result.status==='live';
+      const speakers=new Set((result.segments||[]).map(x=>x.speaker).filter(Boolean)).size;
+      box.replaceChildren(transcriptHead(live?'实时稿 · 录音结束后生成正式稿':['正式稿',speakers>1?speakers+' 位说话人':null,result.updatedAt?'更新于 '+date(result.updatedAt*1000):null].filter(Boolean).join(' · ')));
       if(result.speakerError)box.append(node('p',result.speakerError,'small'));
-      for(const s of result.segments||[]){const row=node('div',undefined,'transcript-turn');row.append(node('div',`${time(s.start*1000)} · ${s.speaker||'未区分说话人'}`,'small'),node('p',s.text.trim()));box.append(row);}
-      if(!result.segments?.length)box.append(node('p','未识别到可转写的语音。'));
-      if(previous!=null){$('detail').scrollTop=scroll;if(previous!==result.updatedAt)notify('文字稿已更新');}
-      scheduleTranscript(r,box,player,30000);return;
+      for(const x of result.segments||[]){const row=node('div',undefined,'turn'),who=node('div',undefined,'who'+(x.speaker?' '+speakerClass(x.speaker):''));if(x.speaker)who.append(node('span',x.speaker));const ts=button(time(x.start*1000),()=>seekTo(x.start*1000),'ts');ts.title='从这里播放';who.append(ts);row.append(who,node('p',x.text.trim()));box.append(row);}
+      if(!result.segments?.length)box.append(node('p',live?'等待第一段字幕…':'未识别到可转写的语音。'));
+      if(previous!=null){$('detail').scrollTop=scroll;if(!live&&previous!==result.updatedAt)notify('文字稿已更新');}
+      scheduleTranscript(r,box,player,live?2000:30000);return;
     }
-    box.append(node('p',({queued:'等待转写',running:'正在转写和区分说话人…',awaiting_upload:'上传完成后自动转写',failed:'转写失败，原始音频已保留。'})[result.status]||'等待转写'));
+    box.append(node('p',({queued:'排队等待转写',running:'正在转写和区分说话人…',awaiting_upload:'上传完成后自动转写',failed:'转写失败，原始音频已保留。'})[result.status]||'等待转写'));
     if(result.status==='failed')box.append(button('重试转写',async()=>{await api(path+'/retry','POST',{});loadTranscript(r,box,player);},'secondary'));
     scheduleTranscript(r,box,player,result.status==='failed'?30000:5000);
   }catch(error){
     if(playback!==player||request!==player.transcriptRequest)return;
-    if([401,403,404,410].includes(error.status)){player.transcriptUpdatedAt=null;player.transcriptDownload.disabled=true;box.replaceChildren(node('h3','转写文字'),node('p','此录音已删除或无权访问。'));return;}
+    if([401,403,404,410].includes(error.status)){player.transcriptUpdatedAt=null;player.transcriptDownload.disabled=true;box.replaceChildren(transcriptHead(),node('p','此录音已删除或无权访问。','muted'));return;}
     if(!box.querySelector('.transcript-offline'))box.append(node('p','暂时无法连接，当前文字可能不是最新。','transcript-offline small'));
-    scheduleTranscript(r,box,player,player.transcriptUpdatedAt!=null?30000:5000);
+    scheduleTranscript(r,box,player,player.transcriptDownload.disabled?5000:30000);
   }
 }
 document.addEventListener('visibilitychange',()=>{
@@ -180,10 +279,21 @@ async function downloadTranscript(r){
   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
 async function loadAudioPart(index,autoplay,offset=0){
-  const p=playback;if(!p)return;const part=p.record.parts[index];if(!part)return;const serial=++p.serial;p.note.textContent='正在加载音频…';const response=await fetch(part.audioPath,{credentials:'same-origin'});if(!response.ok)throw Error('音频暂时无法读取，请刷新后重试。');const blob=await response.blob();if(playback!==p||serial!==p.serial)return;
-  p.audio.pause();if(p.url)URL.revokeObjectURL(p.url);p.url=URL.createObjectURL(blob);p.index=index;p.audio.src=p.url;p.audio.onloadedmetadata=()=>{if(playback!==p)return;p.audio.currentTime=Math.min(offset,Number.isFinite(p.audio.duration)?p.audio.duration:offset);if(autoplay)p.audio.play().catch(()=>{p.note.textContent='点击播放继续。';});};p.audio.load();p.note.textContent='';updatePlayer();
+  const p=playback;if(!p)return;const part=p.record.parts[index];if(!part)return;
+  if(p.liveQueue||p.record.status!=='received'){
+    if(!p.liveQueue)p.liveQueue=new LiveAudioQueue(p.record,()=>{if(playback===p){p.waiting=p.liveQueue?.waiting||false;updatePlayer();}},e=>{if(playback===p)p.note.textContent=e.message||'音频暂时无法播放，请重试。';});
+    if(autoplay)await p.liveQueue.play(index,offset);return;
+  }
+  const position=(part.startMs||0)/1000+offset;
+  p.desiredPosition=position;p.wantPlay=autoplay;
+  if(p.loadingAudio){updatePlayer();return;}
+  if(p.continuous){p.audio.currentTime=position;if(autoplay)await p.audio.play();return;}
+  p.continuous=true;p.loadingAudio=true;p.index=0;p.note.textContent='正在准备连续音频…';
+  p.audio.src=`/v1/spaces/${p.record.spaceId}/captures/${p.record.id}/playback`;
+  p.audio.onloadedmetadata=()=>{if(playback!==p)return;p.loadingAudio=false;p.audio.currentTime=Math.min(p.desiredPosition,p.audio.duration||p.desiredPosition);p.note.textContent='';updatePlayer();if(p.wantPlay)p.audio.play().catch(()=>{p.note.textContent='点击播放继续。';});};
+  p.audio.load();updatePlayer();
 }
-function updatePlayer(){const p=playback;if(!p)return;const r=p.record;if(r.status==='received')p.waiting=false;const part=r.parts[p.index],ms=(part?.startMs||0)+(p.audio.currentTime||0)*1000;p.position.textContent=time(ms)+' / '+time(r.durationMs||0);p.seek.max=String(r.durationMs||1);p.seek.value=String(ms);p.seek.disabled=!r.parts.length;p.play.disabled=!r.parts.length;p.play.textContent=(!p.audio.paused||p.waiting)?'暂停':'播放';
+function updatePlayer(){const p=playback;if(!p)return;const r=p.record;if(r.status==='received')p.waiting=false;const part=r.parts[p.index],ms=p.liveQueue?p.liveQueue.positionMs:(p.continuous?0:(part?.startMs||0))+(p.audio.currentTime||0)*1000;p.position.textContent=time(ms)+' / '+time(r.durationMs||0);p.seek.max=String(r.durationMs||1);p.seek.value=String(ms);p.seek.disabled=!r.parts.length;p.play.disabled=!r.parts.length;const playing=p.liveQueue?p.liveQueue.playing:p.loadingAudio?p.wantPlay:!p.audio.paused||p.waiting;if(p.play.dataset.state!==String(playing)){p.play.dataset.state=String(playing);p.play.replaceChildren(svgIcon(playing?ICON.pause:ICON.play,16,true));p.play.setAttribute('aria-label',playing?'暂停':'播放');}
   if(p.waiting)p.note.textContent='等待新的音频…';else if(ongoing(r))p.note.textContent='讨论进行中，可回听已收到的音频。';else if(!r.parts.length)p.note.textContent='还没有可播放的音频。';
   const interrupted=r.liveUpload&&r.status!=='received'&&!r.liveState&&r.lastReceivedAt&&Date.now()-Date.parse(r.lastReceivedAt)>60000;p.connection.hidden=!interrupted;if(interrupted)p.connection.textContent='连接暂时中断，音频最后更新于 '+date(r.lastReceivedAt)+'。';
 }

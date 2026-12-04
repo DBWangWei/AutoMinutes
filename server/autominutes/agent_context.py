@@ -124,8 +124,10 @@ def install_agent_context(router, store, owner_credential, owned):
                 member=store.db.execute('SELECT device,heartbeat,progress FROM space_members WHERE id=?',(value.get('memberId'),)).fetchone()
                 progress=json.loads(member['progress'] or '{}') if member else {}
                 live_state=progress.get('state') if member and progress.get('captureId')==value['id'] and time.time()-(member['heartbeat'] or 0)<45 else None
+                transcript=store.db.execute('SELECT status FROM capture_transcripts WHERE capture_id=?',(value['id'],)).fetchone()
+                transcript_status=(transcript[0] if transcript else 'queued') if value['status']=='received' else ('live' if value.get('liveTranscript') else 'awaiting_upload')
                 recordings.append({**value,'parts':parts,'feedback':feedback,'deviceName':member['device'] if member else '',
-                                   'liveState':live_state,'durationMs':offset,
+                                   'liveState':live_state,'durationMs':offset,'transcriptStatus':transcript_status,
                                    'downloadPath':f"/v1/spaces/{value['spaceId']}/captures/{value['id']}/download"})
             cursor=store.db.execute('SELECT coalesce(max(seq),0) FROM capture_events WHERE space_id=?',(str(space_id),)).fetchone()[0]
             return {'schemaVersion':2,'spaceId':str(space_id),'generatedAt':now(),'eventCursor':cursor,

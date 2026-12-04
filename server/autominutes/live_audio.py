@@ -10,13 +10,12 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
-from typing import Literal
 
 from fastapi import Depends, HTTPException, Request, Query
-from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import Field, field_validator
+from fastapi.responses import FileResponse, StreamingResponse, Response
+from pydantic import Field, field_validator, model_validator
 
-from .models import Model, Part, MAX_AUDIO_BYTES, MAX_DURATION_MS
+from .models import AUDIO_MIME, AudioExtension, Model, Part, MAX_AUDIO_BYTES, MAX_DURATION_MS
 from .store import digest, now
 from .agent_context import install_agent_context
 
@@ -27,6 +26,13 @@ class CaptureInput(Model):
     createdAt: datetime
     discussionId: UUID | None = None
     liveUpload: bool = False
+    liveTranscript: bool = False
+
+    @model_validator(mode="after")
+    def validate_live_transcript(self):
+        if self.liveTranscript and not self.liveUpload:
+            raise ValueError("Live transcription requires live audio upload")
+        return self
 
     @field_validator('createdAt')
     @classmethod
@@ -37,7 +43,7 @@ class CaptureInput(Model):
 
 
 class CapturePart(Part):
-    extension: Literal["m4a", "mp4", "mp3", "wav", "ogg", "flac", "aac", "webm"] = "m4a"
+    extension: AudioExtension = "m4a"
     durationMs: int = Field(gt=0, le=MAX_DURATION_MS)
     recordedAt: datetime | None = None
 
@@ -66,6 +72,8 @@ def erase_capture(store, cid):
     store.db.execute("UPDATE captures SET data=? WHERE id=?",(json.dumps(value),str(cid)))
     store.db.execute("DELETE FROM capture_feedback WHERE capture_id=?",(str(cid),))
     store.db.execute('DELETE FROM capture_transcripts WHERE capture_id=?',(str(cid),))
+    store.db.execute('DELETE FROM capture_live_transcripts WHERE capture_id=?',(str(cid),))
+    store.db.execute('DELETE FROM capture_stream_state WHERE capture_id=?',(str(cid),))
     shutil.rmtree(store.directory / "captures" / str(UUID(str(cid))),ignore_errors=True)
 
 
@@ -110,7 +118,7 @@ def install_live_audio(router, store, member, owner_credential, owned):
             row=store.db.execute('SELECT member_id FROM captures WHERE id=?',(str(capture_id),)).fetchone()
             if row and row[0]!=current['id']: raise HTTPException(404,'Recording not found')
             if not row:
-                space=store.db.execute('SELECT space_id FROM space_groups WHERE id=?',(current['group_id'],)).fetchone()[0]
+                space=current['id'] if current.get('personal') else store.db.execute('SELECT space_id FROM space_groups WHERE id=?',(current['group_id'],)).fetchone()[0]
                 value=dict(id=str(capture_id),title='已撤销上传',createdAt=now(),status='deleted',parts=[],receivedParts=[],spaceId=space)
                 store.db.execute('INSERT INTO captures VALUES(?,?,?,?)',(str(capture_id),current['id'],space,json.dumps(value)))
             erase_capture(store,capture_id)
@@ -132,17 +140,22 @@ def install_live_audio(router, store, member, owner_credential, owned):
             existing = store.db.execute('SELECT member_id FROM captures WHERE id=?', (str(value.id),)).fetchone()
             if existing:
                 recording = get(value.id, current['id'])
-                if any(recording.get(k,False if k=='liveUpload' else None) != v for k, v in metadata.items()):
+                if any(recording.get(k,False if k in ('liveUpload','liveTranscript') else None) != v for k, v in metadata.items()):
                     raise HTTPException(409, 'Recording metadata differs')
                 return recording
-            if store.db.execute('SELECT 1 FROM departed_members WHERE member_id=?',(current['id'],)).fetchone():
-                raise HTTPException(403, '已退出此组，请重新加入后上传。')
-            group_closed=store.db.execute('SELECT s.closed FROM spaces s JOIN space_groups g ON g.space_id=s.id WHERE g.id=?',(current['group_id'],)).fetchone()[0]
-            if group_closed:
-                raise HTTPException(409, 'Space is closed; only existing recordings may finish uploading')
-            space = store.db.execute('SELECT space_id FROM space_groups WHERE id=?', (current['group_id'],)).fetchone()[0]
-            if value.discussionId and not store.db.execute('SELECT 1 FROM discussions WHERE id=? AND space_id=?', (str(value.discussionId), space)).fetchone():
-                raise HTTPException(404, 'Discussion not found in this space')
+            if current.get('personal'):
+                if value.discussionId or value.liveUpload:
+                    raise HTTPException(422,'Personal transcription accepts saved recordings only')
+                space=current['id']
+            else:
+                if store.db.execute('SELECT 1 FROM departed_members WHERE member_id=?',(current['id'],)).fetchone():
+                    raise HTTPException(403, '已退出此组，请重新加入后上传。')
+                group_closed=store.db.execute('SELECT s.closed FROM spaces s JOIN space_groups g ON g.space_id=s.id WHERE g.id=?',(current['group_id'],)).fetchone()[0]
+                if group_closed:
+                    raise HTTPException(409, 'Space is closed; only existing recordings may finish uploading')
+                space = store.db.execute('SELECT space_id FROM space_groups WHERE id=?', (current['group_id'],)).fetchone()[0]
+                if value.discussionId and not store.db.execute('SELECT 1 FROM discussions WHERE id=? AND space_id=?', (str(value.discussionId), space)).fetchone():
+                    raise HTTPException(404, 'Discussion not found in this space')
             recording = dict(metadata, memberId=current['id'], spaceId=space, groupId=current['group_id'], parts=[], receivedParts=[], status='uploading', receivedAt=None, lastReceivedAt=None)
             store.db.execute('INSERT INTO captures VALUES(?,?,?,?)', (str(value.id), current['id'], space, json.dumps(recording)))
             capture_event(store,recording,'started')
@@ -292,6 +305,36 @@ def install_live_audio(router, store, member, owner_credential, owned):
             finally: output.close()
         return StreamingResponse(chunks(),media_type='application/zip',headers={'Content-Disposition':f'attachment; filename="recording-{capture_id}.zip"'})
 
+    @router.get('/{space_id}/captures/{capture_id}/playback')
+    def playback_audio(space_id: UUID, capture_id: UUID, request: Request, principal=Depends(reader)):
+        with store.lock:
+            read_owned(space_id, principal)
+            recording = get(capture_id)
+            if recording['spaceId'] != str(space_id):
+                raise HTTPException(404, 'Recording not found')
+            if recording['status'] != 'received':
+                raise HTTPException(409, 'Recording is still uploading')
+            folder = directory(capture_id)
+        # Encoding must not hold the global database/upload lock.
+        from .playback_audio import continuous_audio
+        try:
+            path = continuous_audio(folder, recording['parts'])
+        except Exception:
+            with store.lock:
+                read_owned(space_id, principal)
+                get(capture_id)  # Preserve deletion/revocation semantics during encoding.
+            raise HTTPException(409, 'Unable to prepare continuous audio; original parts are retained')
+        with store.lock:
+            read_owned(space_id, principal)
+            get(capture_id)
+        # Keep a private browser copy, but re-authorize every reuse (including deletion).
+        response = FileResponse(path, media_type='audio/mp4', filename='recording.m4a',
+                                stat_result=path.stat(), headers={'Cache-Control': 'private, no-cache', 'Vary': 'Cookie, Authorization'})
+        if request.headers.get('if-none-match') == response.headers['etag']:
+            return Response(status_code=304, headers={key: response.headers[key]
+                            for key in ('etag', 'cache-control', 'vary', 'last-modified')})
+        return response
+
     @router.get('/{space_id}/captures/{capture_id}/parts/{index}/audio')
     def audio(space_id: UUID, capture_id: UUID, index: int, principal=Depends(reader)):
         with store.lock:
@@ -305,5 +348,5 @@ def install_live_audio(router, store, member, owner_credential, owned):
             path = directory(capture_id) / f'part-{index:04d}.{extension}'
             if not path.is_file():
                 raise HTTPException(409, 'Audio part missing')
-            mime={'m4a':'audio/mp4','mp4':'audio/mp4','mp3':'audio/mpeg','wav':'audio/wav','ogg':'audio/ogg','flac':'audio/flac','aac':'audio/aac','webm':'audio/webm'}[extension]
+            mime=AUDIO_MIME[extension]
             return FileResponse(path, media_type=mime, filename=path.name)

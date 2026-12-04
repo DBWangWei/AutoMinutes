@@ -207,7 +207,9 @@ def install_spaces(app, store, owner_credential):
     def list_spaces(owner=Depends(owner_credential)):
         with store.lock:
             return {"spaces": [dict(row) for row in store.db.execute(
-                "SELECT s.id,s.title,s.created,s.closed,p.parent_id AS parentId FROM spaces s LEFT JOIN group_parents p ON p.id=s.id WHERE owner=? AND s.id NOT IN (SELECT id FROM deleted_spaces) ORDER BY created", (owner,)).fetchall()]}
+                "SELECT s.id,s.title,s.created,s.closed,p.parent_id AS parentId,"
+                "(SELECT count(*) FROM captures c WHERE c.space_id=s.id AND json_extract(c.data,'$.status')!='deleted') AS recordingCount "
+                "FROM spaces s LEFT JOIN group_parents p ON p.id=s.id WHERE owner=? AND s.id NOT IN (SELECT id FROM deleted_spaces) ORDER BY created", (owner,)).fetchall()]}
 
     @router.post("/{space_id}/discussions")
     def create_discussion(space_id: UUID, value: DiscussionInput, owner=Depends(owner_credential)):
@@ -271,5 +273,30 @@ def install_spaces(app, store, owner_credential):
             store.db.execute("UPDATE spaces SET closed=1 WHERE id=?", (str(space_id),))
         return {"closed": True}
 
-    install_live_audio(router, store, member_identity, owner_credential, owned)
+    # Temporary personal identity bootstrapped from an existing membership.
+    # Personal captures have no space/group and are not visible to group owners.
+    with store.lock, store.db:
+        store.db.execute("CREATE TABLE IF NOT EXISTS personal_device_sessions(token TEXT PRIMARY KEY, member_id TEXT NOT NULL, expires REAL NOT NULL)")
+
+    @router.post('/personal/authorize')
+    def personal_authorize(current=Depends(member_identity)):
+        if current['left'] or current['deleted'] or current['closed']:
+            raise HTTPException(403,'请使用有效的组认证。')
+        token=secrets.token_urlsafe(32)
+        with store.lock,store.db:
+            store.db.execute('DELETE FROM personal_device_sessions WHERE expires<?',(time.time(),))
+            store.db.execute('INSERT INTO personal_device_sessions VALUES(?,?,?)',
+                (hashed(token),current['id'],time.time()+30*86400))
+        return {'deviceToken':token,'personalId':'personal:'+current['id']}
+
+    def capture_member(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        with store.lock:
+            row=store.db.execute("SELECT member_id FROM personal_device_sessions WHERE token=? AND expires>?",
+                (hashed(credentials.credentials) if credentials else '',time.time())).fetchone()
+        if row:
+            return {'id':'personal:'+row['member_id'],'personal':True,'group_id':None}
+        return member_identity(credentials)
+
+    install_live_audio(router, store, capture_member, owner_credential, owned)
+
     app.include_router(router)

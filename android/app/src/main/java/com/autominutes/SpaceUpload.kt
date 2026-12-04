@@ -1,7 +1,6 @@
 package com.autominutes
 
 import android.content.Context
-import android.media.MediaMetadataRetriever
 import androidx.work.ListenableWorker.Result
 import org.json.JSONObject
 
@@ -11,11 +10,12 @@ fun requestDelivery(context: Context,repo: Repository,id: String, target: Pairin
     require(source.canUpload) { "请先保存录音，并保留本地音频。" }
     val destination=target ?: error("请为这次上传选择一个组。")
     require(destination.memberStatus=="joined") { "目标组暂时不允许上传。" }
+    if(destination.spaceId?.startsWith("personal:")!=true && PairingStore(context,"personal-source.enc").load()==null) PairingStore(context,"personal-source.enc").save(destination)
     val sourceId=source.sourceRecordingId ?: source.id
     val existing=repo.entries.value.firstOrNull { entry ->
         (entry.id==sourceId || entry.sourceRecordingId==sourceId) && !entry.isLocalOnly &&
             PairingStore(context,"destination-${entry.id}.enc").load()?.let {
-                it.host==destination.host && it.port==destination.port && it.spaceId==destination.spaceId && it.token==destination.token
+                it.host==destination.host && it.port==destination.port && it.spaceId==destination.spaceId && (it.token==destination.token || destination.spaceId?.startsWith("personal:")==true)
             }==true
     }
     if(existing!=null) {
@@ -41,7 +41,7 @@ fun syncSpace(context: Context,repo: Repository,id: String): Result {
             .put("state",when(entry.status) { "recording"->"recording"; "paused"->"paused"; else->"uploading" })
             .put("recordedMs",entry.durationMs).put("captureId",entry.remoteId)) }
         val root="/v1/spaces/captures/${entry.remoteId}"
-        var remote=api.request("POST","/v1/spaces/captures",JSONObject().put("id",entry.remoteId).put("title",entry.title).put("createdAt",entry.createdAt).put("discussionId",target.discussionId).put("liveUpload",entry.liveUpload))
+        var remote=api.request("POST","/v1/spaces/captures",JSONObject().put("id",entry.remoteId).put("title",entry.title).put("createdAt",entry.createdAt).put("discussionId",target.discussionId).put("liveUpload",entry.liveUpload).apply { if(entry.liveTranscript) put("liveTranscript",true) })
         fun received(value: JSONObject): List<Int> = value.getJSONArray("receivedParts").let { a -> (0 until a.length()).map(a::getInt) }
         repo.update(id) { if(it.deletePending || it.remoteId!=entry.remoteId) it else it.copy(registered=true,receivedParts=received(remote),error=null) }
         for(part in entry.parts) {
@@ -49,8 +49,9 @@ fun syncSpace(context: Context,repo: Repository,id: String): Result {
             if(part.index in received(remote)) continue
             val file=repo.file(entry,part)
             check(file.exists() && file.length()==part.sizeBytes && Repository.hash(file)==part.sha256) { "本地音频缺失或已改变。" }
-            val retriever=MediaMetadataRetriever()
-            val duration=try { retriever.setDataSource(file.absolutePath);retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: error("Cannot read audio duration") } finally { retriever.release() }
+            // Keep the metadata duration used by earlier versions for already declared parts.
+            val duration = RecordingService.playableDuration(file).takeIf { it > 0 }
+                ?: readAudioDuration(file) ?: error("无法读取本地音频的时长。")
             api.request("POST","$root/parts",part.manifest().put("durationMs",duration).put("extension",file.extension.lowercase()).put("recordedAt",part.recordedAt))
             remote=api.uploadCapture(entry.remoteId,part,file)
             repo.update(id) { if(it.deletePending || it.remoteId!=entry.remoteId) it else it.copy(receivedParts=received(remote),error=null) }

@@ -13,6 +13,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 
 class GroupMemberships(private val context: Context) {
     private fun name(p: Pairing)="membership-${java.security.MessageDigest.getInstance("SHA-256").digest(p.token.toByteArray()).joinToString("") { "%02x".format(it) }}.enc"
@@ -48,40 +54,75 @@ fun Pairing.groupSubtitle(groups: List<Pairing>): String {
     val groups=remember { GroupMemberships(context).all().filter { it.memberStatus == "joined" } }
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<Pairing?>(null) }
-    ModalBottomSheet(onDismissRequest=onDismiss,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal=24.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
-            Text(title,style=MaterialTheme.typography.headlineSmall)
-            Text(description,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedTextField(query,{query=it},placeholder={Text("搜索已加入的组…")},singleLine=true,modifier=Modifier.fillMaxWidth())
-            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max=320.dp)) {
+    ModalBottomSheet(onDismissRequest=onDismiss,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=Color.White) {
+        Column(Modifier.fillMaxWidth()) {
+            Text(title,Modifier.padding(horizontal=Am.gutter),fontSize=18.sp,fontWeight=FontWeight.SemiBold,color=Am.ink)
+            Text(description+" · 手机原始音频会保留",Modifier.padding(horizontal=Am.gutter,vertical=4.dp),fontSize=13.sp,color=Am.muted)
+            if(groups.size>5) OutlinedTextField(query,{query=it},placeholder={Text("搜索已加入的组…")},singleLine=true,shape=RoundedCornerShape(10.dp),
+                modifier=Modifier.fillMaxWidth().padding(horizontal=Am.gutter,vertical=8.dp))
+            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max=360.dp)) {
                 items(groups.filter {it.groupLabel().contains(query,true)},key={it.token}) {group ->
-
-                    Row(Modifier.fillMaxWidth().selectable(selected?.token==group.token,role=Role.RadioButton,onClick={selected=group}).padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                        RadioButton(selected?.token==group.token,onClick=null)
-                        Column(Modifier.weight(1f)) {Text(group.groupTitle(),style=MaterialTheme.typography.titleMedium);if(group.groupParents().isNotBlank())Text(group.groupParents(),style=MaterialTheme.typography.bodySmall);group.groupSubtitle(groups).takeIf(String::isNotBlank)?.let {Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}}
-                    };HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                    GroupOption(group,groups,selected?.token==group.token){selected=group}
                 }
             }
-            if(groups.isEmpty())Text("还没有加入组，请先到「组」页面扫码或打开邀请链接。")
-            Button(onClick={selected?.let(onSelected)},enabled=selected!=null,modifier=Modifier.fillMaxWidth().heightIn(min=AppLayout.actionSlot)) {Text(selected?.let {"$confirmText${it.groupTitle()}"}?:"请选择目标组")}
-            Text("手机原始音频会保留。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(20.dp))
+            if(groups.isEmpty())Text("还没有加入组。请先到「组」页面扫码或打开邀请链接。",Modifier.padding(Am.gutter),fontSize=14.sp,color=Am.muted)
+            Box(Modifier.padding(horizontal=Am.gutter,vertical=12.dp)) {
+                PrimaryButton(selected?.let {"$confirmText ${it.groupTitle()}"}?:"选择一个组",onClick={selected?.let(onSelected)},enabled=selected!=null)
+            }
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
 
-@Composable fun SyncDestinationSheet(selected:Pairing?,onDismiss:()->Unit,onSelected:(Pairing?)->Unit) {
+@Composable private fun GroupOption(group: Pairing, peers: List<Pairing>, checked: Boolean, onClick: ()->Unit) {
+    Row(Modifier.fillMaxWidth().selectable(checked,role=Role.RadioButton,onClick=onClick).heightIn(min=56.dp).padding(horizontal=Am.gutter,vertical=10.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        IconTile("folder",checked)
+        Column(Modifier.weight(1f)) {
+            Text(group.groupTitle(),fontSize=15.sp,fontWeight=FontWeight.Medium,color=Am.ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+            group.groupSubtitle(peers).takeIf(String::isNotBlank)?.let {Text(it,fontSize=12.sp,color=Am.muted,maxLines=1,overflow=TextOverflow.Ellipsis)}
+        }
+        RadioButton(checked,onClick=null,colors=RadioButtonDefaults.colors(selectedColor=Am.blue,unselectedColor=Am.lineStrong))
+    }
+}
+
+/** Where the next recording goes. Groups are only offered for live delivery; live transcript only exists with a group. */
+@Composable fun DestinationSheet(selected:Pairing?,liveTranscript:Boolean,onDismiss:()->Unit,onDone:(Pairing?,Boolean)->Unit) {
     val context=LocalContext.current
     val groups=remember {GroupMemberships(context).all().filter {it.memberStatus=="joined"}}
-    ModalBottomSheet(onDismissRequest=onDismiss,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal=24.dp)) {
-            Text("同步上传到",style=MaterialTheme.typography.headlineSmall)
-            Row(Modifier.fillMaxWidth().selectable(selected==null,role=Role.RadioButton,onClick={onSelected(null)}).padding(vertical=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){RadioButton(selected==null,onClick=null);Text("不上传，仅保存在本机")}
-            HorizontalDivider()
-            LazyColumn(Modifier.weight(1f, fill = false).heightIn(max=360.dp)) {items(groups,key={it.token}){group->
-                Row(Modifier.fillMaxWidth().selectable(selected?.token==group.token,role=Role.RadioButton,onClick={onSelected(group)}).padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){RadioButton(selected?.token==group.token,onClick=null);Column {Text(group.groupTitle(),style=MaterialTheme.typography.titleMedium);group.groupSubtitle(groups).takeIf(String::isNotBlank)?.let {Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}}}
+    var target by remember {mutableStateOf(selected)}
+    var live by remember {mutableStateOf(liveTranscript)}
+    ModalBottomSheet(onDismissRequest=onDismiss,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=Color.White) {
+        Column(Modifier.fillMaxWidth()) {
+            Text("录音去向",Modifier.padding(horizontal=Am.gutter),fontSize=18.sp,fontWeight=FontWeight.SemiBold,color=Am.ink)
+            Text("开始前选好，录音过程中去向不变。",Modifier.padding(horizontal=Am.gutter,vertical=4.dp),fontSize=13.sp,color=Am.muted)
+            Row(Modifier.fillMaxWidth().selectable(target==null,role=Role.RadioButton,onClick={target=null}).heightIn(min=56.dp).padding(horizontal=Am.gutter,vertical=10.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                IconTile("phone",false)
+                Column(Modifier.weight(1f)) {
+                    Text("仅保存在手机",fontSize=15.sp,fontWeight=FontWeight.Medium,color=Am.ink)
+                    Text("录完后自己决定是否上传",fontSize=12.sp,color=Am.muted)
+                }
+                RadioButton(target==null,onClick=null,colors=RadioButtonDefaults.colors(selectedColor=Am.blue,unselectedColor=Am.lineStrong))
+            }
+            Text("边录边传到组",Modifier.padding(start=Am.gutter,top=8.dp,bottom=2.dp),fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=Am.muted)
+            LazyColumn(Modifier.weight(1f, fill = false).heightIn(max=300.dp)) {items(groups,key={it.token}){group->
+                GroupOption(group,groups,target?.token==group.token){target=group}
             }}
-            Text(if(groups.isEmpty())"先到「组」页面加入组，即可同步上传。" else "选择后返回，点击开始录音才会上传。",Modifier.padding(vertical=24.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(groups.isEmpty()) Text("还没有加入组。到「组」页面扫码加入后，就可以边录边传。",Modifier.padding(horizontal=Am.gutter,vertical=8.dp),fontSize=13.sp,color=Am.muted)
+            if(target!=null) {
+                HorizontalDivider(Modifier.padding(horizontal=Am.gutter,vertical=4.dp),color=Am.line)
+                Row(Modifier.fillMaxWidth().toggleable(live,role=Role.Switch,onValueChange={live=it}).heightIn(min=56.dp).padding(horizontal=Am.gutter,vertical=8.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("实时转写",fontSize=15.sp,fontWeight=FontWeight.Medium,color=Am.ink)
+                        Text("录音时在手机上显示文字，不影响音频上传",fontSize=12.sp,color=Am.muted)
+                    }
+                    Switch(live,onCheckedChange=null,colors=SwitchDefaults.colors(checkedTrackColor=Am.blue))
+                }
+            }
+            Box(Modifier.padding(horizontal=Am.gutter,vertical=12.dp)) { PrimaryButton("完成",onClick={onDone(target,live)}) }
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

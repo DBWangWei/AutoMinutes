@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import com.journeyapps.barcodescanner.ScanContract
@@ -67,16 +68,16 @@ import kotlinx.coroutines.withContext
             entries, repo, tasks, group,
             onAdd = if (group.memberStatus == "joined") ({ adding = true }) else null,
             toolbar = { refresh, refreshing ->
-                DetailBar("我的组", onBack = { openedGroup = null }) {
+                DetailBar("", onBack = { openedGroup = null }) {
                     Box {
-                        IconButton(onClick = { groupMenu = true }) { ActionGlyph("more", "组操作") }
+                        IconButton(modifier = Modifier.size(AppLayout.actionSlot), onClick = { groupMenu = true }) { Glyph("more", Am.ink, 22.dp, "组操作") }
                         DropdownMenu(expanded = groupMenu, onDismissRequest = { groupMenu = false }) {
                             DropdownMenuItem(
                                 text = { Text("刷新记录") }, enabled = !refreshing,
                                 onClick = { groupMenu = false; refresh() }
                             )
                             if (group.memberStatus != "left") DropdownMenuItem(
-                                text = { Text("退出组", color = MaterialTheme.colorScheme.error) },
+                                text = { Text("退出组", color = Am.danger) },
                                 onClick = { groupMenu = false; leaving = true }
                             )
                         }
@@ -90,20 +91,20 @@ import kotlinx.coroutines.withContext
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = AppLayout.pageInset).padding(bottom = 16.dp)) {
-                Text("添加音频", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 12.dp))
-                AddAudioOption("从录音列表选择") {
+                Text("交录音到这个组", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Am.ink, modifier = Modifier.padding(bottom = 8.dp))
+                AddAudioOption("从手机里的录音选择", "已经录好的录音，可以多选") {
                     adding = false
                     picking = true
                     chosen = emptySet()
                 }
                 HorizontalDivider()
-                AddAudioOption("从手机导入并上传") {
+                AddAudioOption("导入音频文件", "用其他应用录的 m4a、mp3、wav 等") {
                     adding = false
                     importingGroupToken = group.token
-                    audioImporter.launch(arrayOf("audio/*"))
+                    audioImporter.launch(arrayOf("*/*"))
                 }
                 HorizontalDivider()
-                AddAudioOption("边录边传") {
+                AddAudioOption("现在开始边录边传", "录音时音频会持续交到这个组") {
                     adding = false
                     onPrepareRecording(group)
                 }
@@ -114,7 +115,7 @@ import kotlinx.coroutines.withContext
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
             Column(Modifier.fillMaxWidth().padding(horizontal = AppLayout.pageInset).padding(bottom = 16.dp)) {
-                Text("选择音频", style = MaterialTheme.typography.headlineSmall)
+                Text("选择录音", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Am.ink)
                 Text(group.groupTitle(), modifier = Modifier.padding(vertical = 8.dp), maxLines = 2,
                     overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val recordings = entries.filter { it.sourceRecordingId == null && !it.localAudioRemoved && it.canUpload }
@@ -133,13 +134,14 @@ import kotlinx.coroutines.withContext
                         ) {
                             Checkbox(checked, onCheckedChange = null)
                             Column {
-                                Text(entry.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(formatTime(entry.durationMs), style = MaterialTheme.typography.bodySmall)
+                                Text(displayTitle(entry.title), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text("${shortDate(entry.createdAt)} · ${formatTime(entry.durationMs)}", fontSize = 12.sp, color = Am.muted)
                             }
                         }
                     }
                 }
-                Button(
+                PrimaryButton(
+                    if (chosen.isEmpty()) "选择要上传的录音" else "上传 ${chosen.size} 条录音",
                     enabled = chosen.isNotEmpty(),
                     onClick = {
                         val ids = chosen.toList()
@@ -154,8 +156,8 @@ import kotlinx.coroutines.withContext
                             tasks.message("已加入上传队列")
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = AppLayout.actionSlot)
-                ) { Text(if (chosen.isEmpty()) "上传音频" else "上传 ${chosen.size} 条音频") }
+                    modifier = Modifier.padding(top = 8.dp)
+                )
             }
         }
         return
@@ -170,52 +172,66 @@ import kotlinx.coroutines.withContext
     LaunchedEffect(Unit){refresh()}
     LaunchedEffect(incomingUri){if(incomingUri?.startsWith("autominutes://join")==true){link=incomingUri;joining=true;onInvitationConsumed()}}
     val visibleGroups=groups.filter {if(showLeft)it.memberStatus=="left" else it.memberStatus !in setOf("left","deleted")}
-    Column(Modifier.fillMaxSize().padding(horizontal=24.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top=8.dp,bottom=8.dp).heightIn(min=AppLayout.headerHeight),verticalAlignment=Alignment.CenterVertically){
-            Text(if(showLeft)"已退出的组" else "我的组",modifier=Modifier.weight(1f),fontSize=30.sp,lineHeight=36.sp,fontWeight=FontWeight.SemiBold)
-            TextButton(modifier=Modifier.height(AppLayout.actionSlot),contentPadding=PaddingValues(horizontal=12.dp),onClick={joining=true}){Text("＋ 加入",fontSize=16.sp,lineHeight=24.sp)}
-            Box{IconButton(modifier=Modifier.size(AppLayout.actionSlot),onClick={listMenu=true}){ActionGlyph("more","组菜单")};DropdownMenu(expanded=listMenu,onDismissRequest={listMenu=false}){
+    val troubled=visibleGroups.filter {statuses.containsKey(it.token)}
+    Column(Modifier.fillMaxSize()) {
+        PageTitle(if(showLeft)"已退出的组" else "组") {
+            OutlinedButton(onClick={joining=true},modifier=Modifier.heightIn(min=40.dp),shape=RoundedCornerShape(10.dp),
+                border=androidx.compose.foundation.BorderStroke(1.dp,Am.lineStrong),contentPadding=PaddingValues(horizontal=12.dp),
+                colors=ButtonDefaults.outlinedButtonColors(contentColor=Am.ink)){Glyph("qr",Am.ink,16.dp);Spacer(Modifier.width(6.dp));Text("加入组",fontSize=14.sp,fontWeight=FontWeight.SemiBold)}
+            Box{IconButton(modifier=Modifier.size(AppLayout.actionSlot),onClick={listMenu=true}){Glyph("more",Am.ink,22.dp,"组菜单")};DropdownMenu(expanded=listMenu,onDismissRequest={listMenu=false}){
                 DropdownMenuItem(enabled=!busy,text={Text(if(busy)"刷新中…" else "刷新成员状态")},onClick={listMenu=false;tasks.run{busy=true;try{refresh()}finally{busy=false}}})
-                if(groups.any {it.memberStatus=="left"})DropdownMenuItem(text={Text(if(showLeft)"我的组" else "已退出的组")},onClick={listMenu=false;showLeft=!showLeft})
+                if(groups.any {it.memberStatus=="left"})DropdownMenuItem(text={Text(if(showLeft)"返回我的组" else "已退出的组")},onClick={listMenu=false;showLeft=!showLeft})
             }}
         }
+        if(troubled.isNotEmpty()) Banner(if(troubled.size==1)"「${troubled[0].groupTitle()}」暂时连不上服务器" else "${troubled.size} 个组暂时连不上服务器","查看原因"){
+            connectionDetails=troubled.joinToString("\n\n"){"${it.groupTitle()}\n${statuses[it.token]}"}
+        }
         LazyColumn(Modifier.weight(1f), state = groupsScroll) {
-            if(visibleGroups.isEmpty())item{Column(Modifier.fillMaxWidth().padding(vertical=50.dp),horizontalAlignment=Alignment.CenterHorizontally){Text(if(showLeft)"没有已退出的组" else "还没有加入组",style=MaterialTheme.typography.titleMedium);Text("使用老师提供的二维码或邀请链接。",color=MaterialTheme.colorScheme.onSurfaceVariant)}}
+            if(visibleGroups.isEmpty())item{Column(Modifier.fillMaxWidth().padding(vertical=56.dp,horizontal=Am.gutter),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Text(if(showLeft)"没有已退出的组" else "还没有加入组",fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=Am.ink)
+                Text("扫描老师给的二维码，或粘贴邀请链接。",fontSize=13.sp,color=Am.muted)}}
             items(visibleGroups,key={it.token}){group->
-                Row(Modifier.fillMaxWidth().clickable {openedGroup=group}.heightIn(min=72.dp).padding(vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(AppLayout.listGap),verticalAlignment=Alignment.CenterVertically){
-                    Box(Modifier.width(AppLayout.leadingSlot).height(48.dp),contentAlignment=Alignment.Center){NavGlyph("groups")}
-                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                        Text(group.groupTitle(),fontSize=18.sp,lineHeight=26.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
-                        val subtitle=group.groupSubtitle(visibleGroups)
-                        if(subtitle.isNotBlank())Text(subtitle,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        if(group.memberStatus=="closed")Text("已关闭",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        statuses[group.token]?.let {detail->Text("连接异常 · 查看原因",modifier=Modifier.clickable {connectionDetails=detail}.padding(vertical=4.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)}
+                val offline=statuses.containsKey(group.token)
+                Row(Modifier.fillMaxWidth().clickable {openedGroup=group}.heightIn(min=68.dp).padding(horizontal=Am.gutter,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+                    IconTile("folder",!offline&&group.memberStatus=="joined")
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                        Text(group.groupTitle(),fontSize=15.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold,color=Am.ink,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        val meta=listOfNotNull(group.groupSubtitle(visibleGroups).takeIf(String::isNotBlank),
+                            when { offline -> null; group.memberStatus=="closed" -> "已关闭"; group.memberStatus=="left" -> "已退出"; else -> null }).joinToString(" · ")
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            if(offline) Text("● 连不上",fontSize=12.sp,color=Am.warn)
+                            if(meta.isNotBlank()) Text(meta,fontSize=12.sp,color=Am.muted,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        }
                     }
-                    Box(Modifier.size(AppLayout.actionSlot),contentAlignment=Alignment.Center){ActionGlyph("next")}
+                    Glyph("next",Am.faint,18.dp)
                 }
-                HorizontalDivider(Modifier.padding(start=AppLayout.leadingSlot+AppLayout.listGap,end=AppLayout.actionSlot/2),color=MaterialTheme.colorScheme.outlineVariant)
-
+                HorizontalDivider(Modifier.padding(start=Am.gutter),color=Am.line)
             }
         }
     }
     connectionDetails?.let {detail->AlertDialog(onDismissRequest={connectionDetails=null},title={Text("连接状态")},text={Text(detail)},confirmButton={TextButton(onClick={connectionDetails=null}){Text("关闭")}})}
-    if(joining)ModalBottomSheet(onDismissRequest={joining=false}){Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=AppLayout.pageInset),verticalArrangement=Arrangement.spacedBy(16.dp)){
-        Text("加入组",style=MaterialTheme.typography.headlineSmall)
-        OutlinedButton(onClick={scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("扫描老师提供的组邀请二维码").setBeepEnabled(false).setOrientationLocked(false))},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=AppLayout.actionSlot)){Text("扫码加入")}
-        OutlinedTextField(link,{link=it},label={Text("或粘贴邀请链接")},maxLines=3,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
-        Button(enabled=link.isNotBlank()&&!busy,onClick={tasks.run{busy=true;try{val target=withContext(Dispatchers.IO){Api.joinSpace(link,registry.all())};registry.add(target);groups=registry.all();link="";joining=false;tasks.message("已加入${target.groupTitle()}")}finally{busy=false}}},modifier=Modifier.fillMaxWidth().heightIn(min=AppLayout.actionSlot)){Text(if(busy)"正在加入…" else "加入组")}
-        Text("加入新组不会退出已有的组。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(24.dp))
+    if(joining)ModalBottomSheet(onDismissRequest={joining=false},containerColor=androidx.compose.ui.graphics.Color.White){Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=Am.gutter),verticalArrangement=Arrangement.spacedBy(14.dp)){
+        Text("加入组",fontSize=18.sp,fontWeight=FontWeight.SemiBold,color=Am.ink)
+        PrimaryButton("扫描二维码",onClick={scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("").setBeepEnabled(false).setOrientationLocked(true).setCaptureActivity(ScanActivity::class.java))},enabled=!busy,
+            leading={Glyph("qr",androidx.compose.ui.graphics.Color.White,18.dp)})
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){HorizontalDivider(Modifier.weight(1f),color=Am.line);Text("或",fontSize=12.sp,color=Am.muted);HorizontalDivider(Modifier.weight(1f),color=Am.line)}
+        OutlinedTextField(link,{link=it},label={Text("粘贴邀请链接")},maxLines=3,shape=RoundedCornerShape(10.dp),visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
+        SecondaryButton(if(busy)"正在加入…" else "用链接加入",enabled=link.isNotBlank()&&!busy,modifier=Modifier.fillMaxWidth(),onClick={tasks.run{busy=true;try{val target=withContext(Dispatchers.IO){Api.joinSpace(link,registry.all())};registry.add(target);groups=registry.all();link="";joining=false;tasks.message("已加入${target.groupTitle()}")}finally{busy=false}}})
+        Text("可以同时加入多个组，加入新组不会退出已有的组。",fontSize=12.sp,color=Am.muted);Spacer(Modifier.height(24.dp))
     }}
 }
 
 @Composable
-private fun AddAudioOption(label: String, onClick: () -> Unit) {
+private fun AddAudioOption(label: String, hint: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick).padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClick = onClick).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Box(Modifier.size(AppLayout.actionSlot), contentAlignment = Alignment.Center) { ActionGlyph("next") }
+        Column(Modifier.weight(1f)) {
+            Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Am.ink)
+            Text(hint, fontSize = 12.sp, color = Am.muted)
+        }
+        Glyph("next", Am.faint, 18.dp)
     }
 }
 
