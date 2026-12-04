@@ -1,0 +1,21 @@
+[Unit]
+Description=AutoMinutes provisional captions (FunASR)
+After=network.target
+
+[Service]
+Type=simple
+# Adapt paths for the deployment. Choose a verified available GPU.
+WorkingDirectory=/opt/autominutes/app/server
+Environment=CUDA_VISIBLE_DEVICES=1
+Environment=OMP_NUM_THREADS=4
+Environment=MKL_NUM_THREADS=4
+ExecStart=/opt/autominutes/funasr-env/bin/python -m autominutes.funasr_worker --data-dir /opt/autominutes/data --model /opt/autominutes/models/sensevoice-small-ms --engine sensevoice --max-sessions 20
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

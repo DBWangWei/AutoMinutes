@@ -11,10 +11,10 @@ fun JSONObject.stringOrNull(key: String): String? = if (has(key) && !isNull(key)
 fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 fun <T> List<T>.jsonArray(convert: (T) -> Any): JSONArray = JSONArray().also { a -> forEach { a.put(convert(it)) } }
 
-data class AudioPart(val index: Int, val fileName: String, val sizeBytes: Long, val sha256: String) {
-    fun json() = JSONObject().put("index", index).put("fileName", fileName).put("sizeBytes", sizeBytes).put("sha256", sha256)
-    fun manifest() = json().apply { remove("fileName") }
-    companion object { fun parse(j: JSONObject) = AudioPart(j.getInt("index"), j.optString("fileName", "part-${j.getInt("index")}.m4a"), j.getLong("sizeBytes"), j.getString("sha256")) }
+data class AudioPart(val index: Int, val fileName: String, val sizeBytes: Long, val sha256: String, val recordedAt: String? = null) {
+    fun json() = JSONObject().put("index", index).put("fileName", fileName).put("sizeBytes", sizeBytes).put("sha256", sha256).put("recordedAt",recordedAt)
+    fun manifest() = json().apply { remove("fileName"); remove("recordedAt") }
+    companion object { fun parse(j: JSONObject) = AudioPart(j.getInt("index"), j.optString("fileName", "part-${j.getInt("index")}.m4a"), j.getLong("sizeBytes"), j.getString("sha256"),j.stringOrNull("recordedAt")) }
 }
 data class Speaker(val id: String, val name: String) {
     fun json() = JSONObject().put("id", id).put("name", name)
@@ -33,25 +33,28 @@ data class PendingOperation(val method: String, val path: String, val body: Stri
     companion object { fun parse(j: JSONObject) = PendingOperation(j.getString("method"), j.getString("path"), j.getString("body")) }
 }
 data class Entry(
-    val id: String = newId(), val title: String = "Recording", val kind: String = "memo", val createdAt: String = now(),
+    val sourceRecordingId: String? = null,
+    val id: String = newId(), val remoteId: String = id, val title: String = "Recording", val kind: String = "memo", val createdAt: String = now(),
     val durationMs: Long = 0, val status: String = "draft", val parts: List<AudioPart> = emptyList(),
     val activePartName: String? = null, val audioVerified: Boolean = false, val receivedParts: List<Int> = emptyList(),
     val speakers: List<Speaker> = emptyList(), val revisions: List<Revision> = emptyList(),
     val currentRawId: String? = null, val currentCleanedId: String? = null, val needsUpdate: Boolean = false,
     val error: String? = null, val pending: List<PendingOperation> = emptyList(), val conflict: Boolean = false,
-    val localAudioRemoved: Boolean = false, val deletePending: Boolean = false, val registered: Boolean = false,
+    val localAudioRemoved: Boolean = false, val deletePending: Boolean = false, val registered: Boolean = false, val uploadRequested: Boolean = false, val destinationId: String? = null, val destinationName: String? = null, val liveUpload: Boolean = false, val liveTranscript: Boolean = false,
 ) {
     val raw get() = revisions.find { it.id == currentRawId }
     val cleaned get() = revisions.find { it.id == currentCleanedId }
+    val canUpload get() = !isDraft && !localAudioRemoved && parts.isNotEmpty()
+    val isLocalOnly get() = status == "local_only"
     val isDraft get() = status in setOf("draft", "recording", "paused", "review")
-    fun json() = JSONObject().put("id",id).put("title",title).put("kind",kind).put("createdAt",createdAt)
+    fun json() = JSONObject().put("sourceRecordingId",sourceRecordingId).put("id",id).put("remoteId",remoteId).put("title",title).put("kind",kind).put("createdAt",createdAt)
         .put("durationMs",durationMs).put("status",status).put("parts",parts.jsonArray { it.json() })
         .put("activePartName",activePartName ?: JSONObject.NULL).put("audioVerified",audioVerified)
         .put("receivedParts",JSONArray(receivedParts)).put("speakers",speakers.jsonArray { it.json() })
         .put("revisions",revisions.jsonArray { it.json() }).put("currentRawId",currentRawId ?: JSONObject.NULL)
         .put("currentCleanedId",currentCleanedId ?: JSONObject.NULL).put("needsUpdate",needsUpdate)
         .put("error",error ?: JSONObject.NULL).put("pending",pending.jsonArray { it.json() }).put("conflict",conflict)
-        .put("localAudioRemoved",localAudioRemoved).put("deletePending",deletePending).put("registered",registered)
+        .put("localAudioRemoved",localAudioRemoved).put("deletePending",deletePending).put("registered",registered).put("uploadRequested",uploadRequested).put("destinationId",destinationId).put("destinationName",destinationName).put("liveUpload",liveUpload).put("liveTranscript",liveTranscript)
     fun manifest() = JSONObject().put("id",id).put("title",title).put("kind",kind).put("createdAt",createdAt)
         .put("durationMs",durationMs).put("parts",parts.jsonArray { it.manifest() })
 
@@ -70,15 +73,15 @@ data class Entry(
     }
     companion object {
         fun parse(j: JSONObject): Entry = Entry(
-            id=j.getString("id"),title=j.getString("title"),kind=j.getString("kind"),createdAt=j.getString("createdAt"),
-            durationMs=j.getLong("durationMs"),status=j.getString("status"),parts=j.getJSONArray("parts").objects().map(AudioPart::parse),
+            sourceRecordingId=j.stringOrNull("sourceRecordingId"),id=j.getString("id"),remoteId=j.optString("remoteId",j.getString("id")),title=j.getString("title"),kind=j.getString("kind"),createdAt=j.getString("createdAt"),
+            durationMs=j.getLong("durationMs"),status=if(!j.has("uploadRequested") && !j.optBoolean("registered") && j.getString("status")=="waiting_upload") "local_only" else j.getString("status"),parts=j.getJSONArray("parts").objects().map(AudioPart::parse),
             activePartName=j.stringOrNull("activePartName"),audioVerified=j.optBoolean("audioVerified"),
             receivedParts=j.optJSONArray("receivedParts")?.let { a -> (0 until a.length()).map(a::getInt) } ?: emptyList(),
             speakers=j.optJSONArray("speakers")?.objects()?.map(Speaker::parse) ?: emptyList(),
             revisions=j.optJSONArray("revisions")?.objects()?.map(Revision::parse) ?: emptyList(),
             currentRawId=j.stringOrNull("currentRawId"),currentCleanedId=j.stringOrNull("currentCleanedId"),needsUpdate=j.optBoolean("needsUpdate"),
             error=j.stringOrNull("error"),pending=j.optJSONArray("pending")?.objects()?.map(PendingOperation::parse) ?: emptyList(),
-            conflict=j.optBoolean("conflict"),localAudioRemoved=j.optBoolean("localAudioRemoved"),deletePending=j.optBoolean("deletePending"),registered=j.optBoolean("registered"))
+            conflict=j.optBoolean("conflict"),localAudioRemoved=j.optBoolean("localAudioRemoved"),deletePending=j.optBoolean("deletePending"),registered=j.optBoolean("registered"),uploadRequested=j.optBoolean("uploadRequested",j.optBoolean("registered")),destinationId=j.stringOrNull("destinationId"),destinationName=j.stringOrNull("destinationName"),liveUpload=j.optBoolean("liveUpload"),liveTranscript=j.optBoolean("liveTranscript"))
     }
 }
 

@@ -46,11 +46,16 @@ If speaker attribution is unavailable, raw text already produced by Whisper rema
 
 ## Start and pair
 
+To verify phone uploads before configuring speech providers, run
+`./server/run_mac.sh --receive-only`. The service authenticates, receives and
+verifies audio normally, but processing jobs remain queued. Restart with the
+same data directory and without this flag when ready to process them.
+
 ```sh
 ./server/run_mac.sh
 ```
 
-The command prints a one-time `autominutes://pair?...` link and a terminal QR code. Paste the link into Android Settings, or scan it with a phone camera that opens URI links. Pairing binds the phone to the Mac's certificate fingerprint and returns a device credential; the link expires in ten minutes and can be used once. Restart the command to get a new pairing link; existing paired credentials continue working. Treat the pairing link as a temporary credential.
+The command prints a time-limited `autominutes://pair?...` link and a terminal QR code. Paste the link into Android Settings, or scan it with a phone camera that opens URI links. Pairing binds the phone to the Mac's certificate fingerprint and returns a device credential; the link expires in ten minutes and can be reused by multiple phones during that period. Restart the command to get a new pairing link; existing paired credentials continue working. Treat the pairing link as a temporary credential.
 
 If the selected Mac address is not the address reachable from the phone:
 
@@ -86,6 +91,38 @@ Consecutive ASR fragments from the same speaker are grouped into logical turns b
 Cancellation is cooperative. Local subprocesses are checked while running; an in-flight local/online cleanup HTTP request may finish before cancellation is observed, but its result is not published after cancellation. Jobs interrupted by service shutdown are resumed on restart.
 
 ## Development checks
+
+### Test a recording without an Android phone
+
+With FFmpeg, FFprobe, whisper.cpp and a multilingual model installed, run from
+the repository root (using the Python environment created by setup):
+
+```sh
+export AUTOMINUTES_WHISPER_MODEL=/absolute/path/to/ggml-base.bin
+server/.venv/bin/python -m autominutes.validate_audio /path/to/audio.wav \
+  --output /path/to/new-test-run --raw-only
+```
+
+WAV, MP3, M4A and other local formats supported by FFmpeg are accepted. Each
+invocation requires a **new** output directory, protecting previous test results.
+The command creates phone-like mono AAC, runs the real audio preparation and
+speech adapters, and saves `raw.json`, `context.json` and `report.json` with
+timestamps, provider provenance and stage timings. The source file is unchanged.
+The output directory also retains intermediate audio and model output.
+
+Remove `--raw-only` to exercise configured cleanup. Add `--kind meeting` to run
+speaker attribution (requires the optional pyannote dependencies and model even
+with `--raw-only`). No fake AI is used by this command. It uses the same provider
+configuration as the service, including online cleanup if explicitly selected.
+On failure, exit status is 1, the report identifies the failed stage, and any
+completed raw transcript remains available. Invalid CLI inputs exit with status 2.
+`context.json` is emitted only after all requested stages pass; it is a file for
+future agent ingestion, not an automatic bot integration or meeting summary.
+
+This checks file processing, not Android capture, paired upload or ASR quality.
+Synthetic speech is suitable for smoke tests; evaluate accuracy and speakers
+against consented real conversations before classroom use. A passing report
+deliberately retains `qualityValidated: false`.
 
 ```sh
 UV_CACHE_DIR=/tmp/autominutes-uv uv venv /tmp/autominutes-server-venv --python python3

@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import org.json.JSONObject
 
 data class CaptureState(val id: String?=null,val paused: Boolean=false,val elapsedMs: Long=0,val level: Float=0f,val stopping: Boolean=false)
 
@@ -37,6 +38,7 @@ class RecordingService: Service() {
     private var entryId: String?=null
     private var currentFile: File?=null
     private var nextFile: File?=null
+    private var partStartedAt=now()
     private var partIndex=0
     private var accumulated=0L
     private var startedAt=0L
@@ -50,7 +52,7 @@ class RecordingService: Service() {
     }
     override fun onStartCommand(intent: Intent?,flags: Int,startId: Int): Int {
         when(intent?.action) {
-            START -> if(recorder==null && !stopping) startCapture()
+            START -> if(recorder==null && !stopping) startCapture(intent.getBooleanExtra("liveUpload",false),intent.getStringExtra("target")?.let { Pairing.parse(JSONObject(it)) },intent.getBooleanExtra("liveTranscript",false))
             PAUSE -> pauseResume()
             STOP -> endCapture()
         }
@@ -60,17 +62,22 @@ class RecordingService: Service() {
         val activity=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         fun action(name: String,code: Int)=PendingIntent.getService(this,code,Intent(this,RecordingService::class.java).setAction(name),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this,"recording").setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle(if(paused) "Recording paused" else "Recording meeting or voice memo")
-            .setContentText("Tap to open AutoMinutes").setContentIntent(activity).setOngoing(true)
+            .setContentTitle(if(paused) "录音已暂停" else "正在录音")
+            .setContentText("点击返回 AutoMinutes").setContentIntent(activity).setOngoing(true)
             .setWhen(System.currentTimeMillis()-elapsed()).setUsesChronometer(!paused)
-            .addAction(android.R.drawable.ic_media_pause,if(paused) "Resume" else "Pause",action(PAUSE,1))
-            .addAction(android.R.drawable.ic_media_pause,"Stop and review",action(STOP,2)).build()
+            .addAction(android.R.drawable.ic_media_pause,if(paused) "继续" else "暂停",action(PAUSE,1))
+            .addAction(android.R.drawable.ic_media_pause,"结束录音",action(STOP,2)).build()
     }
     @Suppress("DEPRECATION") private fun newRecorder(): MediaRecorder = if(Build.VERSION.SDK_INT>=31) MediaRecorder(this) else MediaRecorder()
-    private fun startCapture() {
-        val draft=Entry(title="Recording ${java.time.LocalDateTime.now().toString().replace('T',' ').take(16)}",status="recording")
+    private fun startCapture(liveUpload: Boolean,target: Pairing?,liveTranscript:Boolean) {
+        val draft=Entry(title="录音 ${java.time.LocalDateTime.now().toString().replace('T',' ').take(16)}",status="recording",liveUpload=liveUpload,uploadRequested=liveUpload,liveTranscript=liveUpload&&liveTranscript)
         entryId=draft.id;repo.put(draft)
         try {
+            if(liveUpload) {
+                requireNotNull(target) { "请先为这次录音选择上传组。" }
+                PairingStore(this,"destination-${draft.id}.enc").save(target)
+                repo.update(draft.id) { it.copy(destinationId=target.spaceId,destinationName=target.groupLabel()) }
+            }
             if(Build.VERSION.SDK_INT>=30) startForeground(42,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(42,notification())
             check(StatFs(filesDir.path).availableBytes>64L*1024*1024) { "Free at least 64 MB before recording." }
             currentFile=File(repo.directory(draft.id),"part-0.m4a")
@@ -83,7 +90,7 @@ class RecordingService: Service() {
                     candidate.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                     candidate.setAudioChannels(1);candidate.setAudioSamplingRate(rate);candidate.setAudioEncodingBitRate(48000)
                     candidate.setOutputFile(currentFile!!.absolutePath)
-                    candidate.setMaxFileSize(720000L)
+                    candidate.setMaxFileSize(when { draft.liveTranscript -> 28000L; liveUpload -> 60000L; else -> 720000L })
                     candidate.setOnInfoListener { _,what,_ ->
                         if(stopping) return@setOnInfoListener
                         when(what) {
@@ -97,9 +104,27 @@ class RecordingService: Service() {
                 } catch(e: Exception) { lastError=e;runCatching { candidate.release() };currentFile?.delete() }
             }
             if(lastError!=null || recorder==null) throw lastError ?: IllegalStateException("No supported AAC recording configuration.")
+            partStartedAt=now()
             startedAt=SystemClock.elapsedRealtime()
             repo.update(draft.id) { it.copy(activePartName=currentFile!!.name) }
             mutable.value=CaptureState(draft.id)
+            if(liveUpload) {
+                SyncWorker.enqueue(this,draft.id)
+                scope.launch(Dispatchers.IO) {
+                    val target=PairingStore(this@RecordingService,"destination-${draft.id}.enc").load()
+                    if(target!=null) {
+                        val api=Api(target)
+                        while(mutable.value.id==draft.id && !mutable.value.stopping) {
+                            val state=mutable.value
+                            repo.update(draft.id) { it.copy(durationMs=state.elapsedMs) }
+                            runCatching { api.request("POST","/v1/spaces/heartbeat",JSONObject()
+                                .put("state",if(state.paused) "paused" else "recording")
+                                .put("recordedMs",state.elapsedMs).put("captureId",draft.remoteId)) }
+                            delay(15000)
+                        }
+                    }
+                }
+            }
             scope.launch {
                 while(recorder!=null && !stopping) {
                     val time=elapsed()
@@ -127,15 +152,19 @@ class RecordingService: Service() {
         val old=currentFile ?: return
         val id=entryId ?: return
         val index=partIndex
+        val recordedAt=partStartedAt;partStartedAt=now()
         currentFile=nextFile;nextFile=null;partIndex++
         repo.update(id) { it.copy(activePartName=currentFile?.name,durationMs=elapsed()) }
-        finalizations += scope.launch { finalizePart(id,index,old) }
+        finalizations += scope.launch { finalizePart(id,index,old,recordedAt) }
     }
-    private suspend fun finalizePart(id: String,index: Int,file: File) {
+    private suspend fun finalizePart(id: String,index: Int,file: File,recordedAt: String) {
         val part=withContext(Dispatchers.IO) {
-            if(playableDuration(file)<=0) null else AudioPart(index,file.name,file.length(),Repository.hash(file))
+            if(playableDuration(file)<=0) null else AudioPart(index,file.name,file.length(),Repository.hash(file),recordedAt)
         }
-        if(part!=null) repo.update(id) { e -> e.copy(parts=(e.parts.filterNot { it.index==index }+part).sortedBy { it.index }) }
+        if(part!=null) {
+            repo.update(id) { e -> e.copy(parts=(e.parts.filterNot { it.index==index }+part).sortedBy { it.index }) }
+            if(repo.get(id)?.liveUpload==true) SyncWorker.enqueue(this,id)
+        }
     }
     private fun pauseResume() {
         val active=recorder ?: return
@@ -156,10 +185,11 @@ class RecordingService: Service() {
             var error=message
             try { recorder?.stop() } catch(_: Exception) { error=error ?: "The final audio segment may be incomplete. Earlier saved segments are retained." }
             runCatching { recorder?.release() };recorder=null
-            if(final!=null) finalizePart(id,index,final)
+            if(final!=null) finalizePart(id,index,final,partStartedAt)
             finalizations.toList().joinAll()
             nextFile?.delete()
-            repo.update(id) { it.copy(status="review",durationMs=duration,activePartName=null,error=error) }
+            repo.update(id) { it.copy(status=if(it.liveUpload) "waiting_upload" else "review",durationMs=duration,activePartName=null,error=error) }
+            if(repo.get(id)?.liveUpload==true) SyncWorker.enqueue(this@RecordingService,id)
             mutable.value=CaptureState();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()
         }
     }
@@ -170,7 +200,7 @@ class RecordingService: Service() {
         const val STOP="com.autominutes.STOP"
         private val mutable=MutableStateFlow(CaptureState())
         val state=mutable.asStateFlow()
-        fun start(context: Context) = context.startForegroundService(Intent(context,RecordingService::class.java).setAction(START))
+        fun start(context: Context,liveUpload: Boolean=false,target: Pairing?=null, liveTranscript:Boolean=false) = context.startForegroundService(Intent(context,RecordingService::class.java).setAction(START).putExtra("liveUpload",liveUpload).putExtra("liveTranscript",liveTranscript).putExtra("target",target?.json()?.toString()))
         fun action(context: Context,action: String) = context.startService(Intent(context,RecordingService::class.java).setAction(action))
         fun playableDuration(file: File): Long {
             val retriever=MediaMetadataRetriever()
@@ -188,9 +218,10 @@ class RecordingService: Service() {
                     if(playableDuration(file)>0) AudioPart(index,file.name,file.length(),Repository.hash(file)) else null
                 } ?: emptyList()
                 // Reindex only playable finalized parts; a corrupt active part remains on disk for diagnosis.
-                val parts=(entry.parts+recovered).sortedBy { it.index }.mapIndexed { i,p -> p.copy(index=i) }
+                val ordered=(entry.parts+recovered).sortedBy { it.index }
+                val parts=if(entry.liveUpload) ordered else ordered.mapIndexed { i,p -> p.copy(index=i) }
                 val duration=parts.sumOf { playableDuration(File(repo.directory(entry.id),it.fileName)) }
-                repo.put(entry.copy(parts=parts,durationMs=duration,status="review",activePartName=null,error="Recording was interrupted. Recovered playable audio is available for review; the unfinished segment may be missing."))
+                repo.put(entry.copy(parts=parts,durationMs=duration,status=if(entry.liveUpload) "waiting_upload" else "review",activePartName=null,error="Recording was interrupted. Recovered playable audio is available for review; the unfinished segment may be missing."))
             }
         }
     }

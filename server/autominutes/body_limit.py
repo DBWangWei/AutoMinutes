@@ -14,7 +14,7 @@ class BodyLimitMiddleware:
             return await self.app(scope, receive, send)
         # The binary upload route performs a smaller, manifest-specific streaming
         # limit. Do not buffer audio here or trust its declared Content-Length.
-        if scope["method"] == "PUT" and re.fullmatch(r"/v1/entries/[^/]+/parts/-?\d+", scope["path"]):
+        if scope["method"] == "PUT" and re.fullmatch(r"/v1/(?:entries|spaces/captures)/[^/]+/parts/-?\d+", scope["path"]):
             return await self.app(scope, receive, send)
         headers = dict(scope.get("headers", []))
         try:

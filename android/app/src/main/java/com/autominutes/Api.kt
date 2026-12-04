@@ -28,12 +28,25 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
-data class Pairing(val host: String, val port: Int, val fingerprint: String, val token: String) {
-    fun json() = JSONObject().put("host",host).put("port",port).put("fingerprint",fingerprint).put("token",token)
-    companion object { fun parse(j: JSONObject) = Pairing(j.getString("host"),j.getInt("port"),j.getString("fingerprint"),j.optString("token")) }
+data class Pairing(val host: String, val port: Int, val fingerprint: String, val token: String, val spaceId: String? = null, val spaceTitle: String? = null, val groupName: String? = null, val discussionId: String? = null, val discussionTitle: String? = null, val teacherName: String? = null, val memberStatus: String = "joined") {
+    fun json() = JSONObject().put("host",host).put("port",port).put("fingerprint",fingerprint).put("token",token).put("spaceId",spaceId).put("spaceTitle",spaceTitle).put("groupName",groupName).put("discussionId",discussionId).put("discussionTitle",discussionTitle).put("teacherName",teacherName).put("memberStatus",memberStatus)
+    companion object { fun parse(j: JSONObject) = Pairing(j.getString("host"),j.getInt("port"),j.getString("fingerprint"),j.optString("token"),j.stringOrNull("spaceId"),j.stringOrNull("spaceTitle"),j.stringOrNull("groupName"),j.stringOrNull("discussionId"),j.stringOrNull("discussionTitle"),j.stringOrNull("teacherName"),j.optString("memberStatus","joined")) }
 }
-class PairingStore(context: Context) {
-    private val atomic = AtomicFile(File(context.filesDir,"pairing.enc"))
+// Both endpoints belong to this deployment. Only an existing group membership
+// pinned to the old Mac certificate can be carried over with its original token.
+internal fun Pairing.afterCampusMigration(): Pairing {
+    val oldPin = "7059d07a8a8277278962e3d5b39e361137b27314b515c4eaff13cda42162e212"
+    if (spaceId.isNullOrBlank() || token.isBlank() || host != "10.4.180.64" ||
+        port != 8765 || !fingerprint.equals(oldPin, ignoreCase = true)
+    ) return this
+    return copy(
+        host = "10.120.17.1",
+        fingerprint = "fd2a037a2e60cfabd22a51d8668bb8ec8d79fdd92db46dda1e46644ebc7a3308"
+    )
+}
+
+class PairingStore(context: Context, name: String = "pairing.enc") {
+    private val atomic = AtomicFile(File(context.filesDir,name))
     private fun key(): SecretKey {
         val ks=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey("autominutes-pairing",null) as? SecretKey)?.let { return it }
@@ -46,7 +59,7 @@ class PairingStore(context: Context) {
         val bytes=Base64.decode(atomic.openRead().bufferedReader().use { it.readText() },Base64.NO_WRAP)
         val iv=bytes.copyOfRange(0,12)
         val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,iv)) }
-        Pairing.parse(JSONObject(String(cipher.doFinal(bytes.copyOfRange(12,bytes.size)),Charsets.UTF_8)))
+        Pairing.parse(JSONObject(String(cipher.doFinal(bytes.copyOfRange(12,bytes.size)),Charsets.UTF_8))).afterCampusMigration()
     } catch (_: Exception) { null }
     fun save(pairing: Pairing) {
         val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE,key()) }
@@ -63,6 +76,12 @@ class Api(private val pairing: Pairing) {
     private val client: OkHttpClient
     init {
         require(pairing.port in 1..65535)
+        val base=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .connectTimeout(8,TimeUnit.SECONDS).readTimeout(60,TimeUnit.SECONDS).writeTimeout(60,TimeUnit.SECONDS)
+        if(pairing.fingerprint.isBlank()) {
+            // Public HTTPS uses Android's trust roots and hostname validation.
+            client=base.build()
+        } else {
         require(pairing.fingerprint.matches(Regex("[a-fA-F0-9]{64}"))) { "Pairing fingerprint is invalid." }
         val expected=pairing.fingerprint.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         val trust = object: X509TrustManager {
@@ -82,6 +101,7 @@ class Api(private val pairing: Pairing) {
                 cert!=null && MessageDigest.isEqual(expected,MessageDigest.getInstance("SHA-256").digest(cert.encoded))
             }.followRedirects(false).followSslRedirects(false)
             .connectTimeout(8,TimeUnit.SECONDS).readTimeout(60,TimeUnit.SECONDS).writeTimeout(60,TimeUnit.SECONDS).build()
+        }
     }
     private fun url(path: String): String {
         require(path.startsWith("/"))
@@ -111,6 +131,18 @@ class Api(private val pairing: Pairing) {
             check(receipt.getString("sha256").equals(part.sha256,true) && receipt.getLong("sizeBytes")==part.sizeBytes) { "The Mac did not verify this audio part." }
         }
     }
+    fun uploadCapture(entryId: String,part: AudioPart,file: File): JSONObject {
+        client.newCall(builder("/v1/spaces/captures/$entryId/parts/${part.index}")
+            .put(file.asRequestBody("audio/mp4".toMediaType())).build()).execute().use { response ->
+            val text=response.body?.string().orEmpty()
+            if(!response.isSuccessful) throw ApiException(response.code,"Audio transfer: ${text.take(500)}")
+            val receipt=JSONObject(text)
+            val saved=receipt.getJSONArray("parts").getJSONObject(part.index)
+            check(saved.getString("sha256")==part.sha256 && saved.getLong("sizeBytes")==part.sizeBytes) { "Audio receipt does not match." }
+            check(receipt.getJSONArray("receivedParts").let { a -> (0 until a.length()).any { a.getInt(it)==part.index } }) { "Audio part was not acknowledged." }
+            return receipt
+        }
+    }
     fun download(id: String,file: File) {
         client.newCall(builder("/v1/entries/$id/audio").build()).execute().use { response ->
             if(!response.isSuccessful) throw ApiException(response.code,"Audio is not available on the Mac yet.")
@@ -129,6 +161,18 @@ class Api(private val pairing: Pairing) {
         }
     }
     companion object {
+        fun joinSpace(raw: String, memberships: List<Pairing> = emptyList()): Pairing {
+            val uri=Uri.parse(raw.trim())
+            require(uri.scheme=="autominutes" && uri.host=="join") { "Open or paste an AutoMinutes invitation link." }
+            val endpoint=Uri.parse(uri.getQueryParameter("server") ?: error("Server address is missing."))
+            require(endpoint.scheme=="https" && endpoint.host!=null && endpoint.userInfo==null && endpoint.query==null && endpoint.fragment==null && endpoint.path in listOf(null,"","/")) { "Invitation must use an HTTPS server address." }
+            val candidate=Pairing(endpoint.host!!,if(endpoint.port==-1) 443 else endpoint.port,uri.getQueryParameter("fingerprint").orEmpty(),"")
+            val invitation=uri.getQueryParameter("invitation") ?: error("Invitation is missing.")
+            val result=Api(candidate).request("POST","/v1/spaces/join",JSONObject().put("invitation",invitation).put("resumeTokens",memberships.filter { it.host==candidate.host && it.port==candidate.port && it.fingerprint==candidate.fingerprint }.map { it.token }.jsonArray { it }).put("deviceName","${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"))
+            val joined=candidate.copy(token=result.getString("deviceToken"),spaceId=result.getString("spaceId"),spaceTitle=result.getString("spaceTitle"),groupName=result.stringOrNull("groupName"),discussionId=result.stringOrNull("discussionId"),discussionTitle=result.stringOrNull("discussionTitle"))
+            val membership=Api(joined).request("GET","/v1/spaces/membership")
+            return joined.copy(spaceTitle=membership.getString("path"),groupName=null,discussionTitle=null,teacherName=membership.stringOrNull("teacherName"),memberStatus=membership.getString("status"))
+        }
         fun parseUri(raw: String): Pair<Pairing,String> {
             val uri=Uri.parse(raw.trim())
             require(uri.scheme=="autominutes" && uri.host=="pair") { "Paste the pairing link shown by the Mac service." }

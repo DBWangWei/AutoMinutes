@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f3f5f8"><title>AutoMinutes · 老师工作台</title><link rel="stylesheet" href="/dashboard/style.css?v=14"><script src="/dashboard/app.js?v=18" defer></script></head>
+<body>
+<a class="skip-link" href="#main">跳到内容</a>
+<section id="login" class="auth-page">
+  <div class="auth-card"><div class="brand"><span class="brand-mark" aria-hidden="true">▥</span>AutoMinutes</div>
+    <h1 id="authTitle">登录老师账号</h1><p class="muted">管理你的组，回听讨论中的每一个想法。</p>
+    <form id="loginForm"><label for="username">用户名</label><input id="username" name="username" required minlength="3" maxlength="64" pattern="[a-zA-Z0-9_.@\-]+" autocomplete="username" spellcheck="false" placeholder="例如：wang_teacher…">
+      <label for="password">密码</label><div class="password-input"><input id="password" name="password" type="password" required minlength="10" maxlength="128" autocomplete="current-password" placeholder="至少 10 位…"><button type="button" id="showPassword" class="text-button">显示</button></div>
+      <p id="authError" class="inline-error" role="alert"></p><button id="authSubmit" class="primary full" type="submit">登录</button>
+    </form><p class="auth-switch"><span id="authHint">还没有账号？</span><button id="switchAuth" class="text-button">注册老师账号</button></p>
+    <p class="small muted">忘记密码请联系服务管理员。学生通过组邀请加入。</p>
+  </div>
+</section>
+<div id="workspace" class="app" hidden>
+  <aside id="sidebar" class="sidebar" aria-label="组导航">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">▥</span>AutoMinutes</div>
+    <label class="sr-only" for="groupSearch">搜索组</label><input id="groupSearch" class="sidebar-search" placeholder="搜索组…" autocomplete="off">
+    <a id="recent" class="nav-item" href="#recent"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2"/></svg>最近收到</a>
+    <button id="mcpNav" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7 3 12l5 5M16 7l5 5-5 5"/></svg>Agent / MCP 接入</button>
+    <div class="nav-label"><span>我的组</span><button id="createRoot" class="icon-button" aria-label="新建组"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+    <nav id="spaces" class="group-tree" aria-label="我的组"></nav>
+    <button id="accountButton" class="account-button"><span class="avatar" aria-hidden="true">我</span><span id="accountName"></span><span class="muted" aria-hidden="true">⚙</span></button>
+  </aside>
+  <main id="main" class="main" tabindex="-1">
+    <div class="mobile-top"><button id="toggleNav" class="secondary">我的组</button><button id="mcpMobile" class="text-button">Agent / MCP 接入</button></div>
+    <header class="page-header"><nav id="breadcrumbs" class="breadcrumbs" aria-label="当前位置"></nav><div class="title-row"><div><h1 id="pageTitle">最近收到</h1><p id="pageSubtitle" class="muted"></p></div><div id="groupActions" class="header-actions" hidden><button id="invite" class="primary">邀请加入</button><button id="createChild" class="secondary">＋ 新建子组</button></div></div></header>
+    <nav id="groupTabs" class="tabs" aria-label="组内容" hidden><button data-tab="recordings" class="active">录音</button><button data-tab="members">成员</button><button data-tab="settings">设置</button></nav>
+    <section id="recordingsPanel"><div class="toolbar"><label class="sr-only" for="recordSearch">搜索录音名称</label><input id="recordSearch" placeholder="搜索录音名称…" autocomplete="off"><label class="sr-only" for="dateFilter">日期范围</label><span class="date-select"><select id="dateFilter"><option value="all">全部日期</option><option value="1">今天</option><option value="7">最近 7 天</option><option value="30">最近 30 天</option></select><span class="select-chevron" aria-hidden="true"></span></span><label id="childrenLabel" class="check-label"><input id="includeChildren" type="checkbox" checked>包含子组</label><button id="refresh" class="icon-button" aria-label="刷新录音列表"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4.5h-4.5"/></svg></button></div>
+      <div class="table-wrap"><table><thead><tr><th>录音名称</th><th>上传者</th><th>时长</th><th>时间</th><th>文字稿</th><th><span class="sr-only">操作</span></th></tr></thead><tbody id="recordRows"></tbody></table></div>
+      <div id="emptyState" class="empty" hidden></div><footer class="list-footer"><span id="recordCount"></span><span id="updated"></span></footer>
+    </section>
+    <section id="membersPanel" hidden><p class="section-note">成员用于识别上传来源。一场讨论可以只用一部手机录音。</p><div id="members"></div></section>
+    <section id="settingsPanel" class="settings" hidden><form id="renameForm"><h2>组信息</h2><label for="groupTitle">组名称</label><input id="groupTitle" required maxlength="160"><button class="primary">保存名称</button></form><details class="modal-section"><summary>邀请与 Agent 接入</summary><p>更新邀请后，旧链接无法再加入；现有成员不受影响。</p><button id="rotateInvite" class="secondary">更新邀请链接…</button><p class="section-note">Agent 可读取此组的原始音频和新增片段。凭证仅在生成时显示。</p><button id="issueAgent" class="secondary">生成 Agent 凭证</button><button id="revokeAgents" class="text-button">撤销此组全部 Agent 凭证…</button></details><div class="danger-zone"><h2>删除组</h2><p>删除此组、所有子组及服务器音频。手机上的原始音频不会被删除。</p><button id="deleteGroup" class="danger secondary">删除组…</button></div></section>
+  </main>
+  <div id="detailResize" class="detail-resize" role="separator" aria-orientation="vertical" aria-label="调整转写区域宽度" aria-controls="detail" tabindex="0" title="拖动调整宽度；双击恢复默认；方向键微调"></div>
+  <aside id="detail" class="detail" hidden aria-label="录音详情"><header class="sr-only"><h2>录音详情</h2></header><button id="closeDetail" class="icon-button square" aria-label="关闭录音详情"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button><div id="detailContent"></div></aside>
+</div>
+<dialog id="modal"><form method="dialog" class="modal-close"><button class="icon-button" aria-label="关闭弹窗"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></form><div id="modalContent"></div></dialog>
+<div id="status" class="toast" role="status" aria-live="polite" hidden></div>
+</body></html>
