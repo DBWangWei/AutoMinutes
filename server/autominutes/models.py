@@ -8,6 +8,13 @@ MAX_AUDIO_BYTES = 512 * 1024 * 1024
 MAX_PART_BYTES = 64 * 1024 * 1024
 MAX_DURATION_MS = 2 * 60 * 60 * 1000 + 3000
 
+AudioExtension = Literal["m4a", "mp4", "mp3", "wav", "ogg", "flac", "aac", "webm", "3gp", "amr", "mka", "m4b"]
+AUDIO_MIME = {
+    "m4a": "audio/mp4", "mp4": "audio/mp4", "mp3": "audio/mpeg", "wav": "audio/wav",
+    "ogg": "audio/ogg", "flac": "audio/flac", "aac": "audio/aac", "webm": "audio/webm",
+    "3gp": "audio/3gpp", "amr": "audio/amr", "mka": "audio/x-matroska", "m4b": "audio/mp4",
+}
+
 
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid")

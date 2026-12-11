@@ -1,0 +1,4 @@
+{$AUTOMINUTES_DOMAIN} {
+    reverse_proxy receiver:8765
+    header Referrer-Policy "no-referrer"
+}

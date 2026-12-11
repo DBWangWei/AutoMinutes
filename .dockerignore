@@ -1,0 +1,17 @@
+.git
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.runtime
+**/.cache
+**/data
+**/models
+**/tls
+**/*.sqlite3*
+**/*.pem
+**/receiver-token
+**/.env
+**/*.log
+android
+outputs
+work

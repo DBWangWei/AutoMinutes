@@ -6,4 +6,10 @@
         <item name="android:navigationBarColor">#F6F5F0</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
+    <style name="Theme.AutoMinutes.Scan" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0A0E16</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#0A0E16</item>
+        <item name="android:navigationBarColor">#0A0E16</item>
+    </style>
 </resources>

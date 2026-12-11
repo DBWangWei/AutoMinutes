@@ -10,6 +10,10 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from . import __version__
 from .body_limit import BodyLimitMiddleware
+from .accounts import install_accounts
+from .spaces import install_spaces
+from .dashboard import install_dashboard
+from .mcp_audio import install_mcp
 from .models import CleanupInput, EntryInput, JobCommandInput, PairInput, RevisionInput, SpeakerInput
 from .pipeline import Engine
 from .providers import LocalProviders
@@ -25,7 +29,8 @@ def create_app(data_dir=None, *, providers=None, start_worker=True, pairing_code
     async def lifespan(app):
         if start_worker:
             engine.start()
-        yield
+        async with app.state.mcp.session_manager.run():
+            yield
         engine.close()
 
     app = FastAPI(title="AutoMinutes", version=__version__, lifespan=lifespan,
@@ -36,7 +41,11 @@ def create_app(data_dir=None, *, providers=None, start_worker=True, pairing_code
     bearer = HTTPBearer(auto_error=False)
     app.add_middleware(BodyLimitMiddleware)
 
+    account_owner = install_accounts(app, store)
+
     def authorize(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        if app.state.accounts.enabled():
+            raise HTTPException(410, "旧版直接配对接口已关闭，请使用组邀请上传。")
         if credentials is None or not store.authorized(credentials.credentials):
             raise HTTPException(401, "Pair this phone with the Mac to access recordings", headers={"WWW-Authenticate": "Bearer"})
 
@@ -46,6 +55,8 @@ def create_app(data_dir=None, *, providers=None, start_worker=True, pairing_code
 
     @app.post("/v1/pair")
     def pair(value: PairInput):
+        if app.state.accounts.enabled():
+            raise HTTPException(410, "请使用老师创建的组邀请加入。")
         return {"deviceToken": store.pair(value.code, value.deviceName)}
 
     @app.get("/v1/capabilities", dependencies=[Depends(authorize)])
@@ -84,6 +95,19 @@ def create_app(data_dir=None, *, providers=None, start_worker=True, pairing_code
             return store.commit_part(entry_id, index, temporary)
         finally:
             temporary.unlink(missing_ok=True)
+
+    @app.post("/v1/entries/{entry_id}/complete", dependencies=[Depends(authorize)])
+    def complete(entry_id: UUID):
+        return store.receive(str(entry_id))
+
+    @app.get("/v1/entries/{entry_id}/parts/{index}/audio", dependencies=[Depends(authorize)])
+    def original_part(entry_id: UUID, index: int):
+        value = store.get(str(entry_id))
+        store.part(str(entry_id), index)
+        path = store.entry_dir(str(entry_id)) / f"part-{index:04d}.m4a"
+        if index not in value["receivedParts"] or not path.is_file():
+            raise HTTPException(409, "Audio part has not arrived yet")
+        return FileResponse(path, media_type="audio/mp4", filename=path.name)
 
     def schedule(entry_id, mode, source=None, request_id=None):
         result = store.schedule(str(entry_id), mode, source, str(request_id) if request_id else None)
@@ -133,4 +157,7 @@ def create_app(data_dir=None, *, providers=None, start_worker=True, pairing_code
     def speakers(entry_id: UUID, value: SpeakerInput):
         return store.speaker_operation(str(entry_id), value.model_dump(mode="json"))
 
+    install_dashboard(app, account_owner)
+    install_spaces(app, store, account_owner)
+    app.state.mcp = install_mcp(app, store)
     return app

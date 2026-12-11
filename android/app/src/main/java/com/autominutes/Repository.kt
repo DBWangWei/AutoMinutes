@@ -29,7 +29,33 @@ class Repository internal constructor(context: Context) {
     @Synchronized fun remove(id: String) { directory(id).deleteRecursively(); mutable.value = mutable.value.filterNot { it.id == id } }
     fun file(entry: Entry, part: AudioPart) = File(directory(entry.id),part.fileName)
     @Synchronized fun saveDraft(id: String, title: String, multiple: Boolean) {
-        update(id) { e -> require(e.parts.isNotEmpty()) { "No playable audio was saved." }; e.copy(title=title.ifBlank { "Recording" },kind=if(multiple) "meeting" else "memo",status="waiting_upload",activePartName=null) }
+        update(id) { e -> require(e.parts.isNotEmpty()) { "No playable audio was saved." }; e.copy(title=title.ifBlank { "Recording" },kind=if(multiple) "meeting" else "memo",status="local_only",uploadRequested=false,activePartName=null) }
+    }
+    @Synchronized fun requestUpload(id: String) {
+        update(id) { e ->
+            require(!e.isDraft && !e.deletePending && e.parts.isNotEmpty()) { "Save playable audio before uploading." }
+            if(e.isLocalOnly) e.copy(status="waiting_upload",uploadRequested=true,error=null) else e
+        }
+    }
+    // Each destination owns its own files and retry/withdrawal state.
+    @Synchronized fun copyForDelivery(id: String): Entry {
+        val source=get(id) ?: error("录音不存在")
+        require(source.canUpload) { "请先保存录音，并保留本地音频。" }
+        val copy=Entry(sourceRecordingId=source.sourceRecordingId ?: source.id,
+            title=source.title,kind=source.kind,createdAt=source.createdAt,
+            durationMs=source.durationMs,status="local_only",parts=source.parts)
+        try {
+            source.parts.forEach { part ->
+                val original=file(source,part)
+                check(original.exists() && original.length()==part.sizeBytes && hash(original)==part.sha256) { "本地音频缺失或已改变" }
+                val destination=file(copy,part)
+                try { android.system.Os.link(original.absolutePath,destination.absolutePath) }
+                catch (_: Exception) { /* Filesystems without hard links use a private copy. */ }
+                if(!destination.exists()) original.copyTo(destination,overwrite=true)
+            }
+            put(copy)
+            return copy
+        } catch (e: Exception) { directory(copy.id).deleteRecursively();throw e }
     }
     @Synchronized fun edit(id: String, source: Revision, utterances: List<Utterance>, origin: String="edit") {
         update(id) { e ->
